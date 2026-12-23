@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "household-expenses-api",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-23",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "household-expenses-db",
+      "database_id": "627ca17f-df81-4e8d-a62a-e6a8df372531"
+    }
+  ]
+}
