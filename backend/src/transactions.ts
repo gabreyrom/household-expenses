@@ -62,7 +62,6 @@ transactions.get("/transactions", requireDashboard, async (c) => {
   if (!parsed.success) return c.json(queryFailure(parsed.error), 400);
 
   const data = await listTransactions(c.env.DB, parsed.data);
-  c.header("Cache-Control", "no-store");
   return c.json({ success: true, data, message: "Transactions retrieved" });
 });
 

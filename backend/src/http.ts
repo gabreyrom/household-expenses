@@ -1,15 +1,16 @@
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
+import { routePath } from "hono/route";
 import type { z } from "zod";
 import { InvalidHouseholdError } from "./household.ts";
+import { MissingSecretError } from "./password-verifier.ts";
 
 type AuthSource = "dashboard" | "shortcut";
 
-// Both variables must only ever be set by authentication middleware, and
-// authSource must come from the verified credential, never from client input.
+// These variables are only set by authenticate.ts, from the verified credential.
 export type AppEnv = {
   Bindings: Env;
-  Variables: { userId?: number; authSource?: AuthSource };
+  Variables: { userId?: number; authSource?: AuthSource; sessionExpiresAt?: string };
 };
 
 // Past an authorization check, TypeScript knows that userId is present.
@@ -20,12 +21,14 @@ export const failure = (code: string, message: string, details?: object) => ({
   error: { code, message, ...(details && { details }) },
 });
 
-// --- Authorization: every route except /health uses one of these two checks ---
+export const UNAUTHORIZED = failure("UNAUTHORIZED", "Authentication is required.");
+
+// --- Authorization: every private route names one of these two checks ---
 
 const allow = (sources: AuthSource[], message: string) =>
   createMiddleware<AuthorizedEnv>(async (c, next) => {
     if (c.get("userId") === undefined) {
-      return c.json(failure("UNAUTHORIZED", "Authentication is required."), 401);
+      return c.json(UNAUTHORIZED, 401);
     }
     const source = c.get("authSource");
     if (source === undefined || !sources.includes(source)) {
@@ -66,6 +69,8 @@ const FIELD_FAILURES: Record<string, [code: string, message: string]> = {
     "INVALID_DATE_TIMESTAMP",
     "date_timestamp must be a UTC time such as 2026-12-23T22:30:00Z, at most five minutes in the future.",
   ],
+  username: ["INVALID_USERNAME", "username must be 1 to 64 characters of text."],
+  password_key: ["INVALID_PASSWORD_KEY", "password_key must be 64 lowercase hexadecimal characters."],
   merchant: ["INVALID_MERCHANT", "merchant must be 1 to 100 characters of text without control characters."],
   amount: [
     "INVALID_AMOUNT",
@@ -124,15 +129,30 @@ const TEMPORARY_D1_ERRORS = [
   "Cannot resolve D1 DB due to transient issue",
 ];
 
+/**
+ * Logs a predefined code and the route pattern, for example
+ * "DATABASE_ERROR PATCH /transactions/:id". Error messages, URLs, headers and
+ * bodies are never logged, because they can contain financial data or credentials.
+ */
+export const logFailure = (code: string, c: Context) =>
+  console.error(`${code} ${c.req.method} ${routePath(c, -1)}`);
+
 export function handleError(error: Error, c: Context) {
-  console.error(`${c.req.method} ${c.req.path} failed`, error);
   if (error instanceof InvalidHouseholdError) {
+    logFailure("INVALID_HOUSEHOLD_CONFIGURATION", c);
     return c.json(
       failure("INVALID_HOUSEHOLD_CONFIGURATION", "The household is not set up correctly, so nothing was changed."),
       500,
     );
   }
-  return TEMPORARY_D1_ERRORS.some((text) => error.message.includes(text))
-    ? c.json(failure("DATABASE_UNAVAILABLE", "The database is temporarily unavailable. Try again."), 503)
-    : c.json(failure("INTERNAL_ERROR", "An unexpected error occurred."), 500);
+  if (error instanceof MissingSecretError) {
+    logFailure("AUTH_NOT_CONFIGURED", c);
+    return c.json(failure("AUTH_NOT_CONFIGURED", "Login is not set up correctly."), 500);
+  }
+  if (TEMPORARY_D1_ERRORS.some((text) => error.message.includes(text))) {
+    logFailure("DATABASE_UNAVAILABLE", c);
+    return c.json(failure("DATABASE_UNAVAILABLE", "The database is temporarily unavailable. Try again."), 503);
+  }
+  logFailure(error.message.startsWith("D1_") ? "DATABASE_ERROR" : "UNEXPECTED_ERROR", c);
+  return c.json(failure("INTERNAL_ERROR", "An unexpected error occurred."), 500);
 }

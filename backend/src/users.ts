@@ -10,6 +10,5 @@ users.get("/users", requireDashboard, async (c) => {
   const { results } = await c.env.DB
     .prepare("SELECT user_id, user_name FROM users ORDER BY user_id")
     .all<{ user_id: number; user_name: string }>();
-  c.header("Cache-Control", "no-store");
   return c.json({ success: true, data: { users: results }, message: "Users retrieved" });
 });

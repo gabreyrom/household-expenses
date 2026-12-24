@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { after, beforeEach } from "node:test";
-import { Hono } from "hono";
+import type { Hono } from "hono";
 import { getPlatformProxy } from "wrangler";
-import productionApp from "../src/index.ts";
+import { createApp } from "../src/app.ts";
 import type { AppEnv } from "../src/http.ts";
 
 // In-memory D1: never reads or writes .wrangler/state or the remote database.
@@ -23,17 +23,14 @@ beforeEach(async () => {
   await DB.batch([DB.prepare("DELETE FROM transactions"), DB.prepare("DELETE FROM settlements")]);
 });
 
-// Test-only identity: this wrapper exists only here, around the real application.
+// Test-only identity: the real application, with this instead of authentication.
 // null means an identity whose source is missing.
-export function appAs(userId: number, authSource: "dashboard" | "shortcut" | null = "shortcut") {
-  const app = new Hono<AppEnv>();
-  app.use(async (c, next) => {
+export const appAs = (userId: number, authSource: "dashboard" | "shortcut" | null = "shortcut") =>
+  createApp(async (c, next) => {
     c.set("userId", userId);
     c.set("authSource", authSource ?? undefined);
     await next();
   });
-  return app.route("/", productionApp);
-}
 
 export const newBody = (changes: object = {}) => ({
   transaction_id: crypto.randomUUID() as string,

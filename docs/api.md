@@ -1,11 +1,15 @@
 # API
 
-Requests and responses are JSON. Until authentication exists, every endpoint except `GET /health`
-returns 401 in production.
+Requests and responses are JSON. Credentials, limits and frontend rules are explained in
+[security.md](security.md).
 
 | Endpoint | Shortcut | Dashboard | Purpose |
 |---|---|---|---|
 | `GET /health` | public | public | Database connectivity |
+| `POST /auth/login/start` | public | public | Salt for deriving the password key |
+| `POST /auth/login` | public | public | Start a session |
+| `POST /auth/logout` | no | yes | End this session |
+| `GET /auth/me` | no | yes | Who is logged in |
 | `POST /transactions` | yes | yes | Register an expense or refund |
 | `GET /transactions` | no | yes | List transactions |
 | `PATCH /transactions/:id` | no | yes | Edit an active transaction |
@@ -33,11 +37,32 @@ returns 401 in production.
 | Status | Codes |
 |---|---|
 | 400 | `INVALID_JSON`, `INVALID_REQUEST`, `UNEXPECTED_FIELD`, `INVALID_QUERY`, `EMPTY_UPDATE`, `SAME_USER`, `INVALID_DATE_RANGE`, or `INVALID_` plus the field name |
-| 401 / 403 | `UNAUTHORIZED` / `FORBIDDEN` |
-| 404 | `TRANSACTION_NOT_FOUND`, `SETTLEMENT_NOT_FOUND` |
+| 400 | `AMBIGUOUS_CREDENTIALS`: more than one credential was sent |
+| 401 | `UNAUTHORIZED`; `LOGIN_FAILED` |
+| 403 | `FORBIDDEN`; `CSRF_REJECTED`: not sent by the dashboard's own origin; `HTTPS_REQUIRED` |
+| 413 | `BODY_TOO_LARGE`: over 1 KiB for `/auth/*`, 16 KiB elsewhere |
+| 429 | `TOO_MANY_REQUESTS`: too many login requests; wait a minute |
+| 404 | `NOT_FOUND`, `TRANSACTION_NOT_FOUND`, `SETTLEMENT_NOT_FOUND` |
 | 409 | `TRANSACTION_CONFLICT`, `TRANSACTION_DELETED`, `SETTLEMENT_CONFLICT`, `SETTLEMENT_DELETED`, `POTENTIAL_DUPLICATE_SETTLEMENT`, `OVERPAYMENT_CONFIRMATION_REQUIRED` |
-| 500 | `INTERNAL_ERROR`, `INVALID_HOUSEHOLD_CONFIGURATION` |
+| 500 | `INTERNAL_ERROR`, `AUTH_NOT_CONFIGURED`, `INVALID_HOUSEHOLD_CONFIGURATION` |
 | 503 | `DATABASE_UNAVAILABLE`: temporary; retry with the same ID |
+
+## Authentication
+
+Login takes two requests. Browsers add the headers that prove the same origin automatically.
+
+```
+POST /auth/login/start  { "username": "..." }
+  -> data: { "salt": "<32 hex>", "iterations": 600000 }
+POST /auth/login        { "username": "...", "password_key": "<64 hex>" }
+  -> data: { "user_id": 1, "user_name": "...", "expires_at": "2026-12-31T12:00:00.000Z" }, plus the cookie
+```
+
+`password_key` is the result of `derivePasswordKey(password, data)` in `backend/src/password-key.ts`.
+`GET /auth/me` returns the same data as login. `expires_at` is the 7-day limit; 24 hours without
+activity end the session earlier. `POST /auth/logout` needs no body.
+
+Shortcuts send `Authorization: Bearer <token>` and no cookie.
 
 ## Transactions
 

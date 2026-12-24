@@ -1,6 +1,6 @@
 # Database
 
-Cloudflare D1 (SQLite). Current schema version in code: **v1.2**.
+Cloudflare D1 (SQLite). Current schema version in code: **v1.3**.
 
 | File | Purpose |
 |---|---|
@@ -8,6 +8,7 @@ Cloudflare D1 (SQLite). Current schema version in code: **v1.2**.
 | `migrations/0001_schema_v1.0.sql` | Baseline: creates v1.0 on a fresh database, does nothing on an existing one. |
 | `migrations/0002_soft_delete.sql` | v1.1: adds `deleted_at` and `deleted_by`. |
 | `migrations/0003_shared_finances.sql` | v1.2: adds `transactions.paid_by` and the `settlements` table. |
+| `migrations/0004_authentication.sql` | v1.3: adds `credentials` and `sessions`. |
 
 ## Tables
 
@@ -15,6 +16,9 @@ Cloudflare D1 (SQLite). Current schema version in code: **v1.2**.
 - **`transactions`**: `user_id` registered the expense; `paid_by` paid for it. Negative amounts are refunds.
 - **`settlements`**: payments between the two people, made outside the application.
   `date_timestamp` is when the payment happened; `created_at` is when it was registered.
+- **`credentials`**: one login per person, plus the hash of their Shortcut token. Only change it with
+  `npm run credentials`, described in [security.md](../docs/security.md).
+- **`sessions`**: logged-in devices, by hash of the session token. Rows may be deleted at any time.
 
 Money is integer cents. Times are UTC text such as `2026-12-23T22:30:00.000Z`, so text order is time order.
 
@@ -31,6 +35,12 @@ Money is integer cents. Times are UTC text such as `2026-12-23T22:30:00.000Z`, s
 
 Run from `backend/`. Always use these commands instead of `wrangler d1 migrations apply`,
 which skips the preflight. Migrate **before** deploying code that needs the new schema.
+
+### Notes for v1.3
+
+- `0004` only adds two empty tables. v1.2 code works on a v1.3 database, so there is no rush between
+  migrating and deploying. v1.3 code on a v1.2 database denies everything except `GET /health`.
+- Undoing a deployment does not require undoing the migration.
 
 ### Notes for v1.2
 
@@ -92,7 +102,7 @@ why they differ, and write a specific fix. After migrating, the same check verif
 
 ## Adding a migration
 
-1. Add the next numbered file, such as `0004_description.sql`. Never edit or rename an applied file.
+1. Add the next numbered file, such as `0005_description.sql`. Never edit or rename an applied file.
 2. Prefer additive changes that the deployed code can ignore. Remove old columns in a later release.
 3. Run `npm test`. Add a test that upgrades a populated database if existing rows are affected.
 4. Apply locally, then remotely, then deploy the code.

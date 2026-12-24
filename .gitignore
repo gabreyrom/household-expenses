@@ -160,3 +160,23 @@ vite.config.ts.timestamp-*
 .wrangler/
 .dev.vars
 .dev.vars.*
+
+# Household data: backups, databases and exports. Only our own SQL is versioned.
+*.sql
+!database/schema.sql
+!database/migrations/*.sql
+*.sqlite
+*.sqlite-*
+*.db
+*.csv
+*backup*/
+backups/
+exports/
+
+# Credentials
+*.pem
+*.key
+*credentials*.json
+*credentials*.txt
+*secrets*.json
+*secrets*.txt

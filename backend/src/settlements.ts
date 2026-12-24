@@ -64,7 +64,6 @@ settlements.get("/settlements", requireDashboard, async (c) => {
   if (!parsed.success) return c.json(queryFailure(parsed.error), 400);
 
   const data = await listSettlements(c.env.DB, parsed.data);
-  c.header("Cache-Control", "no-store");
   return c.json({ success: true, data, message: "Settlements retrieved" });
 });
 

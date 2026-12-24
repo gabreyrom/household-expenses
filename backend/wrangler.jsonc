@@ -3,6 +3,22 @@
   "name": "household-expenses-api",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-23",
+  // Preview deployments would expose the real database at extra addresses.
+  "preview_urls": false,
+  // Keep only our own sanitized messages. Invocation logs would record URLs,
+  // which contain merchant searches, for every request.
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "logs": { "enabled": true, "invocation_logs": false },
+    "traces": { "enabled": false }
+  },
+  // Set with "wrangler secret put". A deployment fails while either is missing.
+  "secrets": { "required": ["PASSWORD_HMAC_KEY", "LOGIN_SALT_KEY"] },
+  // Per sender, for both login endpoints together. One login uses two requests.
+  "ratelimits": [
+    { "name": "LOGIN_RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }
+  ],
   "d1_databases": [
     {
       "binding": "DB",

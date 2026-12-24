@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import { findProblems, migrationFiles, SCHEMA_QUERY, type SchemaObject } from "../scripts/migrate.ts";
+import { env, populatedDatabase, read } from "./migration-helpers.ts";
 
 const V11_FILES = ["0001_schema_v1.0.sql", "0002_soft_delete.sql"];
 const V12_FILES = [...V11_FILES, "0003_shared_finances.sql"];
-const read = (name: string) => readFileSync(`../database/migrations/${name}`, "utf8");
 
 function v12() {
   const db = new DatabaseSync(":memory:");
@@ -104,9 +103,6 @@ test("preflight rejects altered v1.2 schemas", () => {
 
 // --- Real Wrangler migrations against temporary local databases ---
 
-const env = { ...process.env, CI: "1", WRANGLER_HIDE_BANNER: "true" };
-const DATABASE = "household-expenses-db";
-
 const SEED = `INSERT INTO users VALUES (1, 'test-user-1'), (2, 'test-user-2');
   INSERT INTO transactions VALUES
     ('a', '2026-01-01T00:00:00.000Z', 1, 'Café 🎉', 9007199254740991, NULL, NULL),
@@ -114,37 +110,8 @@ const SEED = `INSERT INTO users VALUES (1, 'test-user-1'), (2, 'test-user-2');
     ('c', '2026-01-02T00:00:00.000Z', 2, 'Deleted', 500, '2026-01-03T00:00:00.000Z', 1);`;
 const ROWS = "SELECT * FROM transactions ORDER BY transaction_id";
 
-/** A v1.1 database with real migration history, plus data. */
-function populatedV11(t: TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), "household-test-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const files = join(dir, "migrations");
-  mkdirSync(files);
-  for (const name of V11_FILES) cpSync(`../database/migrations/${name}`, join(files, name));
-  const config = join(dir, "wrangler.json");
-  writeFileSync(config, JSON.stringify({
-    name: "test", compatibility_date: "2026-12-01",
-    d1_databases: [{ binding: "DB", database_name: DATABASE,
-      database_id: JSON.parse(readFileSync("wrangler.jsonc", "utf8")).d1_databases[0].database_id,
-      migrations_dir: files }],
-  }));
-  const state = join(dir, "state");
-  const wrangler = (...args: string[]) =>
-    spawnSync("node_modules/.bin/wrangler", ["d1", ...args, "--local", "--persist-to", state, "--config", config],
-      { encoding: "utf8", env });
-  const applyTestFiles = () => wrangler("migrations", "apply", DATABASE);
-  const query = (sql: string) => {
-    const result = wrangler("execute", DATABASE, "--json", `--command=${sql}`);
-    assert.equal(result.status, 0, result.stderr + result.stdout);
-    return JSON.parse(result.stdout).at(-1).results;
-  };
-  assert.equal(applyTestFiles().status, 0);
-  query(SEED);
-  return { files, state, applyTestFiles, query };
-}
-
 test("v1.1 to v1.2 preserves active and deleted records", (t) => {
-  const { state, query } = populatedV11(t);
+  const { state, query } = populatedDatabase(t, V11_FILES, SEED);
   const before = query(ROWS);
   assert.equal(before.length, 3);
   const output = execFileSync(
@@ -159,7 +126,7 @@ test("v1.1 to v1.2 preserves active and deleted records", (t) => {
 });
 
 test("a failing v1.2 migration rolls back completely", (t) => {
-  const { files, applyTestFiles, query } = populatedV11(t);
+  const { files, applyTestFiles, query } = populatedDatabase(t, V11_FILES, SEED);
   const before = [query(SCHEMA_QUERY), query(ROWS)];
   writeFileSync(join(files, V12_FILES[2]!), `${read(V12_FILES[2]!)}\nINSERT INTO missing_table VALUES (1);`);
   assert.notEqual(applyTestFiles().status, 0);

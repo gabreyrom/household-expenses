@@ -73,6 +73,5 @@ export const balances = new Hono<AppEnv>();
 
 balances.get("/balances", requireDashboard, async (c) => {
   const data = await calculateBalances(c.env.DB);
-  c.header("Cache-Control", "no-store");
   return c.json({ success: true, data, message: "Balances calculated" });
 });
