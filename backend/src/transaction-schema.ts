@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { datesInOrder, pageParameters, userIdParameter } from "./list-queries.ts";
 
 const MAX_FUTURE_MS = 5 * 60 * 1000;
 
@@ -9,30 +10,56 @@ function toCents(amount: string): number {
   return Number(whole + fraction.padEnd(2, "0"));
 }
 
-// Lowercased so a retry with different letter case is the same transaction.
-export const transactionIdSchema = z.uuidv4().toLowerCase();
+// Lowercased so a retry with different letter case is the same record.
+export const uuidSchema = z.uuidv4().toLowerCase();
 
-export const transactionSchema = z
-  .strictObject({
-    transaction_id: transactionIdSchema,
-    // One fixed-width UTC format, so text order in the database is date order.
-    date_timestamp: z.iso
-      .datetime()
-      .transform((value) => new Date(value).toISOString())
-      .refine((value) => Date.parse(value) <= Date.now() + MAX_FUTURE_MS),
-    // Cc = control characters, Cs = unpaired surrogates (malformed Unicode).
-    merchant: z
-      .string()
-      .trim()
-      .min(1)
-      .max(100)
-      .refine((value) => !/[\p{Cc}\p{Cs}]/u.test(value)),
-    amount: z
-      .string()
-      .regex(/^-?\d+(\.\d{1,2})?$/)
-      .transform(toCents)
-      .refine((cents) => Number.isSafeInteger(cents) && cents !== 0),
-  })
+// One fixed-width UTC format, so text order in the database is date order.
+export const timestampSchema = z.iso
+  .datetime()
+  .transform((value) => new Date(value).toISOString())
+  .refine((value) => Date.parse(value) <= Date.now() + MAX_FUTURE_MS);
+
+export const amountSchema = z
+  .string()
+  .regex(/^-?\d+(\.\d{1,2})?$/)
+  .transform(toCents)
+  .refine((cents) => Number.isSafeInteger(cents) && cents !== 0);
+
+export const userIdSchema = z.int().positive();
+
+// Cc = control characters, Cs = unpaired surrogates (malformed Unicode).
+const merchantSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .refine((value) => !/[\p{Cc}\p{Cs}]/u.test(value));
+
+const editableFields = z.strictObject({
+  date_timestamp: timestampSchema,
+  paid_by: userIdSchema,
+  merchant: merchantSchema,
+  amount: amountSchema,
+});
+
+export const transactionSchema = editableFields
+  .extend({ transaction_id: uuidSchema })
   .transform(({ amount, ...rest }) => ({ ...rest, amount_cents: amount }));
 
+export const transactionEditSchema = editableFields
+  .partial()
+  .refine((edit) => Object.keys(edit).length > 0, { path: ["$empty"] })
+  .transform(({ amount, ...rest }) => ({ ...rest, amount_cents: amount }));
+
+export const transactionQuerySchema = z
+  .strictObject({
+    ...pageParameters,
+    merchant: merchantSchema.optional(),
+    user_id: userIdParameter.optional(),
+    paid_by: userIdParameter.optional(),
+  })
+  .refine(datesInOrder, { path: ["$range"] });
+
 export type Transaction = z.output<typeof transactionSchema>;
+export type TransactionEdit = z.output<typeof transactionEditSchema>;
+export type TransactionQuery = z.output<typeof transactionQuerySchema>;

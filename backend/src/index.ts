@@ -1,5 +1,9 @@
 import { Hono } from "hono";
-import { type AppEnv, transactions } from "./transactions.ts";
+import { balances } from "./balances.ts";
+import { type AppEnv, handleError } from "./http.ts";
+import { settlements } from "./settlements.ts";
+import { transactions } from "./transactions.ts";
+import { users } from "./users.ts";
 
 const app = new Hono<AppEnv>();
 
@@ -16,5 +20,9 @@ app.get("/health", async (c) => {
 });
 
 app.route("/", transactions);
+app.route("/", users);
+app.route("/", settlements);
+app.route("/", balances);
+app.onError(handleError);
 
 export default app;

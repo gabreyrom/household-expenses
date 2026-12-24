@@ -5,6 +5,7 @@ import { transactionSchema } from "../src/transaction-schema.ts";
 const valid = {
   transaction_id: "550e8400-e29b-41d4-a716-446655440000",
   date_timestamp: "2026-12-23T22:30:00Z",
+  paid_by: 1,
   merchant: "Target",
   amount: "84.50",
 };
@@ -105,4 +106,9 @@ test("unexpected fields and non-objects are rejected", () => {
   for (const body of [null, [], "text", 1]) {
     assert.equal(transactionSchema.safeParse(body).success, false);
   }
+});
+
+test("paid_by is required and must be a positive whole number", () => {
+  assert.equal(parse({ paid_by: 2 }).data?.paid_by, 2);
+  rejects("paid_by", [0, -1, 1.5, "1", 2 ** 53, null, undefined, [1]]);
 });

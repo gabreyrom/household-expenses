@@ -1,4 +1,5 @@
-import type { Transaction } from "./transaction-schema.ts";
+import { listPage } from "./list-queries.ts";
+import type { Transaction, TransactionEdit, TransactionQuery } from "./transaction-schema.ts";
 
 export type SaveResult = "created" | "duplicate" | "deleted" | "conflict";
 
@@ -7,6 +8,11 @@ export type DeletionState = {
   deleted_at: string | null;
   deleted_by: number | null;
 };
+
+export type StoredTransaction = Transaction & DeletionState & { user_id: number };
+
+const COLUMNS =
+  "transaction_id, date_timestamp, user_id, paid_by, merchant, amount_cents, deleted_at, deleted_by";
 
 export async function saveTransaction(
   db: D1Database,
@@ -17,6 +23,7 @@ export async function saveTransaction(
     transaction.transaction_id,
     transaction.date_timestamp,
     userId,
+    transaction.paid_by,
     transaction.merchant,
     transaction.amount_cents,
   ];
@@ -25,8 +32,8 @@ export async function saveTransaction(
   const insert = await db
     .prepare(
       `INSERT INTO transactions
-         (transaction_id, date_timestamp, user_id, merchant, amount_cents)
-       VALUES (?, ?, ?, ?, ?)
+         (transaction_id, date_timestamp, user_id, paid_by, merchant, amount_cents)
+       VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT (transaction_id) DO NOTHING`,
     )
     .bind(...values)
@@ -37,13 +44,55 @@ export async function saveTransaction(
   const deleted = await db
     .prepare(
       `SELECT deleted_at IS NOT NULL AS deleted FROM transactions
-       WHERE transaction_id = ? AND date_timestamp = ? AND user_id = ?
+       WHERE transaction_id = ? AND date_timestamp = ? AND user_id = ? AND paid_by = ?
          AND merchant = ? AND amount_cents = ?`,
     )
     .bind(...values)
     .first<number>("deleted");
   if (deleted === null) return "conflict";
   return deleted ? "deleted" : "duplicate";
+}
+
+export async function listTransactions(db: D1Database, query: TransactionQuery) {
+  const { rows, next_cursor } = await listPage<StoredTransaction>(
+    db,
+    { table: "transactions", id: "transaction_id", columns: COLUMNS },
+    query,
+    [
+      // instr() instead of LIKE, so % and _ have no special meaning.
+      ["instr(lower(merchant), lower(?)) > 0", query.merchant],
+      ["user_id = ?", query.user_id],
+      ["paid_by = ?", query.paid_by],
+    ],
+  );
+  return { transactions: rows, next_cursor };
+}
+
+/** Changes only the given fields of an active transaction, in one statement. */
+export async function editTransaction(
+  db: D1Database,
+  id: string,
+  edit: TransactionEdit,
+): Promise<StoredTransaction | "deleted" | "missing"> {
+  const updated = await db
+    .prepare(
+      `UPDATE transactions
+       SET date_timestamp = COALESCE(?, date_timestamp), paid_by = COALESCE(?, paid_by),
+           merchant = COALESCE(?, merchant), amount_cents = COALESCE(?, amount_cents)
+       WHERE transaction_id = ? AND deleted_at IS NULL
+       RETURNING ${COLUMNS}`,
+    )
+    .bind(
+      edit.date_timestamp ?? null, edit.paid_by ?? null,
+      edit.merchant ?? null, edit.amount_cents ?? null, id,
+    )
+    .first<StoredTransaction>();
+  if (updated) return updated;
+
+  // Rows are never physically removed, so an existing row was deleted just now.
+  const exists = await db
+    .prepare("SELECT 1 FROM transactions WHERE transaction_id = ?").bind(id).first();
+  return exists ? "deleted" : "missing";
 }
 
 // Each change is one atomic statement; null means the transaction does not exist.
@@ -70,19 +119,4 @@ export function restoreTransaction(db: D1Database, id: string) {
     )
     .bind(id)
     .first<DeletionState>();
-}
-
-// Temporary failures documented by Cloudflare; anything else is unexpected.
-// https://developers.cloudflare.com/d1/observability/debug-d1/
-const TEMPORARY_D1_ERRORS = [
-  "Network connection lost",
-  "D1 DB is overloaded",
-  "reset because its code was updated",
-  "caused object to be reset",
-  "Replica disconnected from primary",
-  "Cannot resolve D1 DB due to transient issue",
-];
-
-export function isTemporaryDatabaseError(error: Error): boolean {
-  return TEMPORARY_D1_ERRORS.some((text) => error.message.includes(text));
 }

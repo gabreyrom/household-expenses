@@ -1,76 +1,16 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { after, beforeEach, test } from "node:test";
-import { Hono } from "hono";
-import { getPlatformProxy } from "wrangler";
+import { test } from "node:test";
 import productionApp from "../src/index.ts";
-import { type AppEnv, transactions } from "../src/transactions.ts";
-
-// In-memory D1: never reads or writes .wrangler/state or the remote database.
-const proxy = await getPlatformProxy<Env>({ persist: false, remoteBindings: false });
-const { DB } = proxy.env;
-after(() => proxy.dispose());
-
-const migrations = "../database/migrations";
-for (const file of readdirSync(migrations).sort()) {
-  const statements = readFileSync(`${migrations}/${file}`, "utf8").split(";");
-  await DB.batch(statements.filter((sql) => sql.trim()).map((sql) => DB.prepare(sql)));
-}
-await DB.prepare("INSERT INTO users VALUES (1, 'test-user-1'), (2, 'test-user-2')").run();
-beforeEach(async () => {
-  await DB.prepare("DELETE FROM transactions").run();
-});
-
-// Test-only identity: this app exists only here and wraps the real route.
-function appAs(userId: number, authSource?: "dashboard" | "shortcut") {
-  const app = new Hono<AppEnv>();
-  app.use(async (c, next) => {
-    c.set("userId", userId);
-    c.set("authSource", authSource);
-    await next();
-  });
-  return app.route("/", transactions);
-}
-
-const newBody = (changes: object = {}) => ({
-  transaction_id: crypto.randomUUID() as string,
-  date_timestamp: "2026-12-23T22:30:00Z",
-  merchant: "Target",
-  amount: "84.50",
-  ...changes,
-});
-
-async function post(
-  app: Hono<AppEnv>,
-  body: unknown,
-  { db = DB, headers = {} }: { db?: D1Database; headers?: Record<string, string> } = {},
-) {
-  const response = await app.request(
-    "/transactions",
-    { method: "POST", headers, body: typeof body === "string" ? body : JSON.stringify(body) },
-    { DB: db },
-  );
-  return { status: response.status, json: (await response.json()) as any };
-}
-
-const rows = async () =>
-  (await DB.prepare(
-    "SELECT transaction_id, date_timestamp, user_id, merchant, amount_cents FROM transactions",
-  ).all()).results;
-
-function assertFailure(result: Awaited<ReturnType<typeof post>>, status: number, code: string) {
-  assert.equal(result.status, status);
-  assert.deepEqual(Object.keys(result.json), ["success", "error"]);
-  assert.equal(result.json.success, false);
-  assert.equal(result.json.error.code, code);
-  assert.deepEqual(Object.keys(result.json.error), ["code", "message"]);
-}
+import {
+  appAs, assertFailure, dashboard, DB, deletionState, failingDb, newBody, post, register, rows, send,
+} from "./helpers.ts";
 
 test("201 stores and returns the normalized transaction", async () => {
   const body = newBody({ merchant: " Target ", amount: "084.50" });
   const data = {
     transaction_id: body.transaction_id,
     date_timestamp: "2026-12-23T22:30:00.000Z",
+    paid_by: 1,
     merchant: "Target",
     amount_cents: 8450,
   };
@@ -118,6 +58,7 @@ test("200 for an identical or equivalent retry", async () => {
   const equivalent = {
     transaction_id: body.transaction_id.toUpperCase(),
     date_timestamp: "2026-12-23T22:30:00.000Z",
+    paid_by: 1,
     merchant: " Target ",
     amount: "084.5",
   };
@@ -135,7 +76,7 @@ test("409 when any field differs, keeping the original", async () => {
   await post(appAs(1), body);
   const original = await rows();
   for (const change of [
-    { amount: "84.51" }, { amount: "-84.50" }, { merchant: "target" },
+    { amount: "84.51" }, { amount: "-84.50" }, { merchant: "target" }, { paid_by: 2 },
     { date_timestamp: "2026-12-23T22:30:01Z" },
   ]) {
     assertFailure(await post(appAs(1), { ...body, ...change }), 409, "TRANSACTION_CONFLICT");
@@ -175,9 +116,6 @@ test("concurrent conflicting requests keep only the winner", async () => {
   assert.equal(stored.length, 1);
   assert.equal(stored[0]?.amount_cents, winners[0]?.json.data.amount_cents);
 });
-
-const failingDb = (error: unknown) =>
-  ({ prepare() { throw error; } }) as unknown as D1Database;
 
 test("503 only for documented temporary D1 errors", async (t) => {
   t.mock.method(console, "error", () => {});
@@ -222,7 +160,7 @@ test("503 on the follow-up query leaves the original intact and is retryable", a
   await post(appAs(1), body);
   const db = {
     prepare(sql: string) {
-      if (sql.startsWith("SELECT")) throw new Error("D1_ERROR: Network connection lost.");
+      if (sql.startsWith("SELECT deleted_at")) throw new Error("D1_ERROR: Network connection lost.");
       return DB.prepare(sql);
     },
   } as unknown as D1Database;
@@ -249,31 +187,6 @@ test("production app keeps GET /health", async (t) => {
 });
 
 // --- Soft deletion and restoration ---
-
-const dashboard = (userId: number) => appAs(userId, "dashboard");
-
-async function send(
-  app: Hono<AppEnv>,
-  action: "delete" | "restore",
-  id: string,
-  { db = DB, headers = {} }: { db?: D1Database; headers?: Record<string, string> } = {},
-) {
-  const [method, path] = action === "delete"
-    ? ["DELETE", `/transactions/${id}`]
-    : ["POST", `/transactions/${id}/restore`];
-  const response = await app.request(path, { method, headers }, { DB: db });
-  return { status: response.status, json: (await response.json()) as any };
-}
-
-const deletionState = (id: string) =>
-  DB.prepare("SELECT deleted_at, deleted_by FROM transactions WHERE transaction_id = ?")
-    .bind(id).first<{ deleted_at: string | null; deleted_by: number | null }>();
-
-async function register(userId = 1, changes: object = {}) {
-  const body = newBody(changes);
-  assert.equal((await post(appAs(userId), body)).status, 201);
-  return body;
-}
 
 const ACTIVE = { deleted_at: null, deleted_by: null };
 
@@ -360,7 +273,7 @@ test("only dashboard identities can delete or restore", async () => {
   for (const [action, id] of [["delete", active], ["restore", deleted]] as const) {
     assertFailure(await send(productionApp, action, id, { headers }), 401, "UNAUTHORIZED");
     assertFailure(await send(appAs(1, "shortcut"), action, id, { headers }), 403, "FORBIDDEN");
-    assertFailure(await send(appAs(1), action, id, { headers }), 403, "FORBIDDEN");
+    assertFailure(await send(appAs(1, null), action, id, { headers }), 403, "FORBIDDEN");
     assertFailure(await send(appAs(1, "shortcut"), action, "bad-id"), 403, "FORBIDDEN");
   }
   assert.deepEqual(await deletionState(active), ACTIVE);
@@ -457,4 +370,27 @@ test("the database rejects half-populated deletion fields", async () => {
       /CHECK constraint failed/,
     );
   }
+});
+
+// --- Payment attribution and authorization ---
+
+test("the payer can differ from the person registering", async () => {
+  assert.equal((await post(appAs(1), newBody({ paid_by: 2 }))).json.data.paid_by, 2);
+  const [row] = await rows();
+  assert.equal(row?.user_id, 1);
+  assert.equal(row?.paid_by, 2);
+});
+
+test("an unknown or missing payer is rejected", async () => {
+  for (const paid_by of [999, 0, "1", undefined]) {
+    assertFailure(await post(appAs(1), newBody({ paid_by })), 400, "INVALID_PAID_BY");
+  }
+  assert.deepEqual(await rows(), []);
+});
+
+test("registration rejects an identity with a missing or unknown source", async () => {
+  assertFailure(await post(appAs(1, null), newBody()), 403, "FORBIDDEN");
+  assertFailure(await post(appAs(1, "other" as "shortcut"), newBody()), 403, "FORBIDDEN");
+  assert.deepEqual(await rows(), []);
+  assert.equal((await post(dashboard(1), newBody())).status, 201);
 });

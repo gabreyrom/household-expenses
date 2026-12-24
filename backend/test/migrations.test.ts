@@ -118,7 +118,9 @@ test("migrating a populated v1.0 database preserves every record", (t) => {
   const result = migrate();
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /resulting schema verified/);
-  assert.deepEqual(query(ROWS), before.map((row: object) => ({ ...row, deleted_at: null, deleted_by: null })));
+  assert.deepEqual(query(ROWS), before.map((row: any) => (
+    { ...row, paid_by: row.user_id, deleted_at: null, deleted_by: null }
+  )));
   assert.deepEqual(query("SELECT * FROM users"), users);
 
   const again = migrate();
