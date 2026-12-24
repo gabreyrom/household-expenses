@@ -5,7 +5,9 @@
   "scripts": {
     "dev": "wrangler dev",
     "typecheck": "wrangler types && tsc && tsc -p tsconfig.test.json",
-    "test": "node --test"
+    "test": "node --test",
+    "db:check": "node scripts/migrate.ts --check",
+    "db:migrate": "node scripts/migrate.ts"
   },
   "keywords": [],
   "author": "",

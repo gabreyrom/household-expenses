@@ -1,6 +1,12 @@
 import type { Transaction } from "./transaction-schema.ts";
 
-export type SaveResult = "created" | "duplicate" | "conflict";
+export type SaveResult = "created" | "duplicate" | "deleted" | "conflict";
+
+export type DeletionState = {
+  transaction_id: string;
+  deleted_at: string | null;
+  deleted_by: number | null;
+};
 
 export async function saveTransaction(
   db: D1Database,
@@ -28,15 +34,42 @@ export async function saveTransaction(
   if (insert.meta.changes === 1) return "created";
 
   // Compare inside SQL so another user's stored values are never read.
-  const identical = await db
+  const deleted = await db
     .prepare(
-      `SELECT 1 AS found FROM transactions
+      `SELECT deleted_at IS NOT NULL AS deleted FROM transactions
        WHERE transaction_id = ? AND date_timestamp = ? AND user_id = ?
          AND merchant = ? AND amount_cents = ?`,
     )
     .bind(...values)
-    .first();
-  return identical ? "duplicate" : "conflict";
+    .first<number>("deleted");
+  if (deleted === null) return "conflict";
+  return deleted ? "deleted" : "duplicate";
+}
+
+// Each change is one atomic statement; null means the transaction does not exist.
+// COALESCE keeps the first deletion's details when the request is repeated.
+export function deleteTransaction(db: D1Database, id: string, userId: number) {
+  return db
+    .prepare(
+      `UPDATE transactions
+       SET deleted_at = COALESCE(deleted_at, ?), deleted_by = COALESCE(deleted_by, ?)
+       WHERE transaction_id = ?
+       RETURNING transaction_id, deleted_at, deleted_by`,
+    )
+    .bind(new Date().toISOString(), userId, id)
+    .first<DeletionState>();
+}
+
+export function restoreTransaction(db: D1Database, id: string) {
+  return db
+    .prepare(
+      `UPDATE transactions
+       SET deleted_at = NULL, deleted_by = NULL
+       WHERE transaction_id = ?
+       RETURNING transaction_id, deleted_at, deleted_by`,
+    )
+    .bind(id)
+    .first<DeletionState>();
 }
 
 // Temporary failures documented by Cloudflare; anything else is unexpected.

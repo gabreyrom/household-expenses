@@ -9,10 +9,12 @@ function toCents(amount: string): number {
   return Number(whole + fraction.padEnd(2, "0"));
 }
 
+// Lowercased so a retry with different letter case is the same transaction.
+export const transactionIdSchema = z.uuidv4().toLowerCase();
+
 export const transactionSchema = z
   .strictObject({
-    // Lowercased so a retry with different letter case is the same transaction.
-    transaction_id: z.uuidv4().toLowerCase(),
+    transaction_id: transactionIdSchema,
     // One fixed-width UTC format, so text order in the database is date order.
     date_timestamp: z.iso
       .datetime()

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { after, beforeEach, test } from "node:test";
 import { Hono } from "hono";
 import { getPlatformProxy } from "wrangler";
@@ -11,20 +11,22 @@ const proxy = await getPlatformProxy<Env>({ persist: false, remoteBindings: fals
 const { DB } = proxy.env;
 after(() => proxy.dispose());
 
-const schema = readFileSync("../database/schema.sql", "utf8");
-await DB.batch(
-  schema.split(";").filter((sql) => sql.trim()).map((sql) => DB.prepare(sql)),
-);
+const migrations = "../database/migrations";
+for (const file of readdirSync(migrations).sort()) {
+  const statements = readFileSync(`${migrations}/${file}`, "utf8").split(";");
+  await DB.batch(statements.filter((sql) => sql.trim()).map((sql) => DB.prepare(sql)));
+}
 await DB.prepare("INSERT INTO users VALUES (1, 'test-user-1'), (2, 'test-user-2')").run();
 beforeEach(async () => {
   await DB.prepare("DELETE FROM transactions").run();
 });
 
 // Test-only identity: this app exists only here and wraps the real route.
-function appAs(userId: number) {
+function appAs(userId: number, authSource?: "dashboard" | "shortcut") {
   const app = new Hono<AppEnv>();
   app.use(async (c, next) => {
     c.set("userId", userId);
+    c.set("authSource", authSource);
     await next();
   });
   return app.route("/", transactions);
@@ -52,7 +54,9 @@ async function post(
 }
 
 const rows = async () =>
-  (await DB.prepare("SELECT * FROM transactions").all()).results;
+  (await DB.prepare(
+    "SELECT transaction_id, date_timestamp, user_id, merchant, amount_cents FROM transactions",
+  ).all()).results;
 
 function assertFailure(result: Awaited<ReturnType<typeof post>>, status: number, code: string) {
   assert.equal(result.status, status);
@@ -242,4 +246,215 @@ test("production app keeps GET /health", async (t) => {
   t.mock.method(console, "error", () => {});
   const down = await productionApp.request("/health", {}, { DB: failingDb(new Error("down")) });
   assert.equal(down.status, 503);
+});
+
+// --- Soft deletion and restoration ---
+
+const dashboard = (userId: number) => appAs(userId, "dashboard");
+
+async function send(
+  app: Hono<AppEnv>,
+  action: "delete" | "restore",
+  id: string,
+  { db = DB, headers = {} }: { db?: D1Database; headers?: Record<string, string> } = {},
+) {
+  const [method, path] = action === "delete"
+    ? ["DELETE", `/transactions/${id}`]
+    : ["POST", `/transactions/${id}/restore`];
+  const response = await app.request(path, { method, headers }, { DB: db });
+  return { status: response.status, json: (await response.json()) as any };
+}
+
+const deletionState = (id: string) =>
+  DB.prepare("SELECT deleted_at, deleted_by FROM transactions WHERE transaction_id = ?")
+    .bind(id).first<{ deleted_at: string | null; deleted_by: number | null }>();
+
+async function register(userId = 1, changes: object = {}) {
+  const body = newBody(changes);
+  assert.equal((await post(appAs(userId), body)).status, 201);
+  return body;
+}
+
+const ACTIVE = { deleted_at: null, deleted_by: null };
+
+test("delete records time and user but keeps the row", async () => {
+  const { transaction_id: id } = await register();
+  const before = await rows();
+  const start = new Date().toISOString();
+  const { status, json } = await send(dashboard(1), "delete", id.toUpperCase());
+  assert.equal(status, 200);
+  assert.deepEqual(json, {
+    success: true,
+    data: { transaction_id: id, deleted_at: json.data.deleted_at, deleted_by: 1 },
+    message: "Transaction deleted",
+  });
+  assert.match(json.data.deleted_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+  assert.ok(json.data.deleted_at >= start && json.data.deleted_at <= new Date().toISOString());
+  assert.deepEqual(await deletionState(id), { deleted_at: json.data.deleted_at, deleted_by: 1 });
+  assert.deepEqual(await rows(), before);
+});
+
+test("restore clears both deletion fields, and the cycle can repeat", async () => {
+  const { transaction_id: id } = await register();
+  const before = await rows();
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await send(dashboard(1), "delete", id)).status, 200);
+    assert.deepEqual(await send(dashboard(1), "restore", id), {
+      status: 200,
+      json: { success: true, data: { transaction_id: id, ...ACTIVE }, message: "Transaction restored" },
+    });
+    assert.deepEqual(await deletionState(id), ACTIVE);
+  }
+  assert.deepEqual(await rows(), before);
+});
+
+test("either user can delete and restore the other's transaction", async () => {
+  for (const [owner, other] of [[1, 2], [2, 1]] as const) {
+    const { transaction_id: id } = await register(owner);
+    assert.equal((await send(dashboard(other), "delete", id)).json.data.deleted_by, other);
+    assert.equal((await send(dashboard(owner), "restore", id)).status, 200);
+    await send(dashboard(owner), "delete", id);
+    assert.equal((await send(dashboard(other), "restore", id)).status, 200);
+  }
+  assert.deepEqual((await rows()).map((row) => row.user_id).sort(), [1, 2]);
+});
+
+test("repeated deletion keeps the first deletion's details", async () => {
+  const { transaction_id: id } = await register();
+  const first = await send(dashboard(1), "delete", id);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual(await send(dashboard(1), "delete", id), first);
+  assert.deepEqual(await send(dashboard(2), "delete", id), first);
+});
+
+test("restoring an active transaction succeeds without changes", async () => {
+  const { transaction_id: id } = await register();
+  const first = await send(dashboard(1), "restore", id);
+  assert.equal(first.status, 200);
+  assert.deepEqual(await send(dashboard(2), "restore", id), first);
+});
+
+test("only the affected transaction changes", async () => {
+  const target = await register();
+  const other = await register();
+  await send(dashboard(1), "delete", target.transaction_id);
+  assert.deepEqual(await deletionState(other.transaction_id), ACTIVE);
+});
+
+test("delete and restore reject invalid and unknown IDs", async () => {
+  for (const action of ["delete", "restore"] as const) {
+    for (const id of ["1", "550e8400-e29b-11d4-a716-446655440000", "%27%20OR%201=1"]) {
+      assertFailure(await send(dashboard(1), action, id), 400, "INVALID_TRANSACTION_ID");
+    }
+    assertFailure(await send(dashboard(1), action, crypto.randomUUID()), 404, "TRANSACTION_NOT_FOUND");
+  }
+  assert.deepEqual(await rows(), []);
+});
+
+test("only dashboard identities can delete or restore", async () => {
+  const active = (await register()).transaction_id;
+  const deleted = (await register()).transaction_id;
+  await send(dashboard(1), "delete", deleted);
+  const before = await deletionState(deleted);
+  const headers = { "X-User-Id": "1", "X-Auth-Source": "dashboard", authSource: "dashboard" };
+  for (const [action, id] of [["delete", active], ["restore", deleted]] as const) {
+    assertFailure(await send(productionApp, action, id, { headers }), 401, "UNAUTHORIZED");
+    assertFailure(await send(appAs(1, "shortcut"), action, id, { headers }), 403, "FORBIDDEN");
+    assertFailure(await send(appAs(1), action, id, { headers }), 403, "FORBIDDEN");
+    assertFailure(await send(appAs(1, "shortcut"), action, "bad-id"), 403, "FORBIDDEN");
+  }
+  assert.deepEqual(await deletionState(active), ACTIVE);
+  assert.deepEqual(await deletionState(deleted), before);
+});
+
+test("an identical retry of a deleted transaction is 409 and never restores it", async () => {
+  const body = await register();
+  await send(dashboard(2), "delete", body.transaction_id);
+  const before = await deletionState(body.transaction_id);
+  for (const source of ["shortcut", "dashboard"] as const) {
+    const retry = await post(appAs(1, source), { ...body, amount: "084.5" });
+    assertFailure(retry, 409, "TRANSACTION_DELETED");
+  }
+  assert.deepEqual(await deletionState(body.transaction_id), before);
+
+  await send(dashboard(1), "restore", body.transaction_id);
+  assert.equal((await post(appAs(1), body)).status, 200);
+  assert.equal((await rows()).length, 1);
+});
+
+test("deletion is not revealed for different data or another user", async () => {
+  const body = await register();
+  const whileActive = await post(appAs(2), body);
+  await send(dashboard(1), "delete", body.transaction_id);
+  assertFailure(await post(appAs(1), { ...body, amount: "1" }), 409, "TRANSACTION_CONFLICT");
+  const whileDeleted = await post(appAs(2), body);
+  assertFailure(whileDeleted, 409, "TRANSACTION_CONFLICT");
+  assert.deepEqual(whileDeleted, whileActive);
+});
+
+test("concurrent deletions agree on one time and user", async () => {
+  const { transaction_id: id } = await register();
+  const results = await Promise.all(
+    Array.from({ length: 20 }, (_, i) => send(dashboard(1 + (i % 2)), "delete", id)),
+  );
+  for (const result of results) assert.deepEqual(result, results[0]);
+  const { transaction_id: _, ...state } = results[0]?.json.data;
+  assert.deepEqual(await deletionState(id), state);
+});
+
+test("concurrent deletions and restorations stay consistent", async () => {
+  const { transaction_id: id } = await register();
+  const before = await rows();
+  const results = await Promise.all(
+    Array.from({ length: 20 }, (_, i) => send(dashboard(1), i % 2 ? "delete" : "restore", id)),
+  );
+  results.forEach(({ status, json }, i) => {
+    assert.equal(status, 200);
+    assert.equal(json.data.deleted_at !== null, i % 2 === 1);
+    assert.equal(json.data.deleted_by !== null, i % 2 === 1);
+  });
+  const state = await deletionState(id);
+  assert.equal(state?.deleted_at === null, state?.deleted_by === null);
+  assert.deepEqual(await rows(), before);
+});
+
+test("registration retries racing a deletion never restore it", async () => {
+  const body = await register();
+  const [deletion, ...retries] = await Promise.all([
+    send(dashboard(1), "delete", body.transaction_id),
+    ...Array.from({ length: 20 }, () => post(appAs(1), body)),
+  ]);
+  assert.equal(deletion.status, 200);
+  for (const retry of retries) {
+    if (retry.status !== 200) assertFailure(retry, 409, "TRANSACTION_DELETED");
+  }
+  assert.equal((await deletionState(body.transaction_id))?.deleted_by, 1);
+  assert.equal((await rows()).length, 1);
+});
+
+test("delete and restore map database errors to 503 or 500", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const id = crypto.randomUUID();
+  for (const action of ["delete", "restore"] as const) {
+    const temporary = failingDb(new Error("D1_ERROR: Network connection lost."));
+    const unexpected = failingDb(new Error("D1_ERROR: no such column: deleted_at: SQLITE_ERROR"));
+    assertFailure(await send(dashboard(1), action, id, { db: temporary }), 503, "DATABASE_UNAVAILABLE");
+    const result = await send(dashboard(1), action, id, { db: unexpected });
+    assertFailure(result, 500, "INTERNAL_ERROR");
+    assert.doesNotMatch(JSON.stringify(result), /D1|SQLITE|column/);
+  }
+  // A real foreign key failure: the deleting user does not exist.
+  const body = await register();
+  assertFailure(await send(dashboard(999), "delete", body.transaction_id), 500, "INTERNAL_ERROR");
+  assert.deepEqual(await deletionState(body.transaction_id), ACTIVE);
+});
+
+test("the database rejects half-populated deletion fields", async () => {
+  const { transaction_id: id } = await register();
+  for (const change of ["deleted_at = '2026-12-24T00:00:00.000Z'", "deleted_by = 1"]) {
+    await assert.rejects(
+      DB.prepare(`UPDATE transactions SET ${change} WHERE transaction_id = ?`).bind(id).run(),
+      /CHECK constraint failed/,
+    );
+  }
 });
