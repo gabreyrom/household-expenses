@@ -23,7 +23,7 @@ export const failure = (code: string, message: string, details?: object) => ({
 
 export const UNAUTHORIZED = failure("UNAUTHORIZED", "Authentication is required.");
 
-// --- Authorization: every private route names one of these two checks ---
+// --- Authorization: every private route names one of these checks ---
 
 const allow = (sources: AuthSource[], message: string) =>
   createMiddleware<AuthorizedEnv>(async (c, next) => {
@@ -39,6 +39,9 @@ const allow = (sources: AuthSource[], message: string) =>
 
 export const requireDashboard = allow(
   ["dashboard"], "This action is only available from the dashboard.",
+);
+export const requireShortcut = allow(
+  ["shortcut"], "This action is only available from a Shortcut.",
 );
 export const requireDashboardOrShortcut = allow(
   ["dashboard", "shortcut"], "This credential cannot register transactions.",

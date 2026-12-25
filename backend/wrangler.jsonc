@@ -3,6 +3,9 @@
   "name": "household-expenses-api",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-23",
+  // The custom domain is managed in the Cloudflare dashboard. Without this line,
+  // a deployment would also publish the Worker on its workers.dev address.
+  "workers_dev": false,
   // Preview deployments would expose the real database at extra addresses.
   "preview_urls": false,
   // Keep only our own sanitized messages. Invocation logs would record URLs,

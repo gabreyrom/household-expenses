@@ -8,12 +8,17 @@ frontend must follow. This file is public: never add real usernames, tokens, sec
 | | Dashboard | Apple Shortcut |
 |---|---|---|
 | Credential | Session cookie, after username and password | `Authorization: Bearer hhx_...` |
-| Can use | Every endpoint | `POST /transactions` only |
+| Can use | Every endpoint except `POST /transactions/prepare` | `POST /transactions/prepare` and `POST /transactions` only |
 | Stored in D1 | HMAC of the derived password, SHA-256 of the session token | SHA-256 of the token |
 | Ends | Logout, 24 hours unused, 7 days in total, password reset | Rotation or revocation |
 
 `backend/src/authenticate.ts` runs before every route. Anything it does not recognize is denied,
 including unknown paths. Identity never comes from a header, query or body.
+
+A Shortcut registers an expense with two requests: `prepare` returns a random ID and the current time,
+and `POST /transactions` saves the expense. Both need the token. `prepare` reads and writes no financial
+data and reserves nothing. The ID is not a credential: knowing it grants no access. See
+[api.md](api.md#post-transactionsprepare) for the workflow, retries and the duplicate limitation.
 
 ## Passwords
 

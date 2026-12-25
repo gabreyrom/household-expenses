@@ -48,7 +48,7 @@ test("only the hash of a token is stored", async () => {
   assert.ok(!stored.includes(token) && !stored.includes(token.slice(4)));
 });
 
-test("a token cannot use any endpoint except POST /transactions and /health", async () => {
+test("a token cannot use any endpoint except its two POST endpoints and /health", async () => {
   const headers = bearer(await issueToken(1));
   assert.equal((await request("GET", "/health", { headers })).status, 200);
   const id = crypto.randomUUID();
@@ -57,6 +57,7 @@ test("a token cannot use any endpoint except POST /transactions and /health", as
     ["POST", `/transactions/${id}/restore`], ["GET", "/users"], ["GET", "/balances"],
     ["GET", "/settlements"], ["POST", "/settlements"], ["DELETE", `/settlements/${id}`],
     ["POST", `/settlements/${id}/restore`], ["POST", "/transactions/"], ["POST", "/unknown"],
+    ["GET", "/transactions/prepare"], ["POST", "/transactions/prepare/"],
   ] as const) {
     assertFailure(await request(method, path, { headers }), 403, "FORBIDDEN");
   }

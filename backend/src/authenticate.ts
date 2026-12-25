@@ -6,7 +6,7 @@ import { verifyShortcutToken } from "./shortcut-tokens.ts";
 
 // Everything not listed here requires a verified session, including unknown paths.
 const LOGIN_ENDPOINTS = ["POST /auth/login/start", "POST /auth/login"];
-const SHORTCUT_ENDPOINTS = ["POST /transactions"];
+const SHORTCUT_ENDPOINTS = ["POST /transactions/prepare", "POST /transactions"];
 
 /**
  * CSRF protection. Browsers set these headers themselves and other sites cannot

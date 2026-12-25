@@ -8,13 +8,14 @@ import { assertFailure, DB, failingDb, newBody, newSettlement, rows } from "./he
 
 beforeEach(setPasswords);
 
-// [endpoint, no credential, Shortcut, dashboard]; the last is any status other than a denial.
-const MATRIX: [endpoint: string, anonymous: number, shortcut: number][] = [
+// [endpoint, no credential, Shortcut, dashboard]; without the last, any status other than a denial.
+const MATRIX: [endpoint: string, anonymous: number, shortcut: number, dashboard?: number][] = [
   ["GET /health", 200, 200],
   ["POST /auth/login/start", 403, 403], // without browser headers: CSRF
   ["POST /auth/login", 403, 403],
   ["POST /auth/logout", 401, 403],
   ["GET /auth/me", 401, 403],
+  ["POST /transactions/prepare", 401, 200, 403],
   ["POST /transactions", 401, 400], // 400: allowed in, but the body is empty
   ["GET /transactions", 401, 403],
   ["PATCH /transactions/:id", 401, 403],
@@ -35,13 +36,14 @@ test("every registered endpoint is in the authorization matrix and obeys it", as
   assert.deepEqual([...registered].sort(), MATRIX.map(([endpoint]) => endpoint).sort());
 
   const shortcut = bearer(await issueToken(1));
-  for (const [endpoint, anonymous, viaShortcut] of MATRIX) {
+  for (const [endpoint, anonymous, viaShortcut, viaDashboard] of MATRIX) {
     const [method, path] = endpoint.replace(":id", crypto.randomUUID()).split(" ") as [string, string];
     assert.equal((await request(method, path)).status, anonymous, `${endpoint} anonymous`);
     assert.equal((await request(method, path, { headers: shortcut })).status, viaShortcut, `${endpoint} Shortcut`);
     const session = cookie(await login(1)); // a new one each time, because one endpoint logs out
     const { status } = await request(method, path, { headers: session });
-    assert.ok(![401, 403].includes(status), `${endpoint} dashboard: ${status}`);
+    if (viaDashboard) assert.equal(status, viaDashboard, `${endpoint} dashboard`);
+    else assert.ok(![401, 403].includes(status), `${endpoint} dashboard: ${status}`);
   }
 });
 

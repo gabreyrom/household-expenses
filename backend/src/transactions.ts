@@ -11,6 +11,7 @@ import {
   readQuery,
   requireDashboard,
   requireDashboardOrShortcut,
+  requireShortcut,
   validationFailure,
 } from "./http.ts";
 import {
@@ -32,6 +33,15 @@ import { userExists } from "./users.ts";
 const NOT_FOUND = failure("TRANSACTION_NOT_FOUND", "No transaction has this transaction_id.");
 
 export const transactions = new Hono<AppEnv>();
+
+// Shortcuts cannot easily create a UUID v4 or a UTC time. Nothing is saved or
+// reserved: the ID only matters once POST /transactions uses it.
+transactions.post("/transactions/prepare", requireShortcut, (c) =>
+  c.json({
+    success: true,
+    data: { transaction_id: crypto.randomUUID(), date_timestamp: new Date().toISOString() },
+    message: "Transaction prepared",
+  }));
 
 transactions.post("/transactions", requireDashboardOrShortcut, async (c) => {
   const body = await readJson(c);
