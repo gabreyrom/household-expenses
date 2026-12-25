@@ -108,7 +108,7 @@ so protect it, GitHub and the password manager with two-factor authentication.
 - Git ignores backups, databases, exports and credentials. Only `database/schema.sql` and
   `database/migrations/*.sql` are versioned SQL. Keep backups outside the repository anyway.
 
-## Rules for the future frontend
+## Rules for the frontend
 
 - Serve it from the same origin as the API. Never add CORS headers.
 - Import `derivePasswordKey()` instead of rewriting it. Clear the password field after login, and keep
@@ -118,8 +118,8 @@ so protect it, GitHub and the password manager with two-factor authentication.
 - **No third-party scripts, fonts, styles or analytics**, above all on the login page: any script
   there could read the password.
 - Never insert data as HTML. Merchant names are text written by users.
-- Static files are served without running the Worker, so they need their own headers, for example in
-  a `_headers` file:
+- Static files are served without running the Worker, so they need their own headers, in
+  `frontend/public/_headers`:
 
 ```
 /*

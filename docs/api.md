@@ -85,6 +85,18 @@ A retry is compared with the transaction **as it is now**, so a late retry of an
 returns 409 and never overwrites the edit. A client must never answer a 409 by sending a new ID:
 that would create a duplicate.
 
+### Merchant names
+
+Defined once in `backend/src/merchants.ts`, for the API and the dashboard. **Shortcuts should send
+these names exactly:** `Trader Joe's`, `Whole Foods`, `Target`, `CVS`, `Duane Reade`.
+
+- When saving, extra spaces are removed, and case and apostrophe variants of those names, plus
+  `Whole Foods Market` and `CVS Pharmacy`, become the name above. Any other name is kept as written.
+- `Other` is only a menu option of the dashboard. As a merchant it returns `INVALID_MERCHANT`.
+- Variants count as the same merchant when a retry is compared and in the `merchant` filter.
+- Rows saved before this rule are not rewritten. The API returns them as stored, so group them with
+  `normalizeMerchant()`.
+
 ### `GET /transactions`
 
 | Parameter | Meaning |
@@ -172,9 +184,10 @@ Accepts `start_date`, `end_date`, `status`, `limit` and `cursor` as above, plus 
   becomes -51 and -50.
 - Refunds lower the total. Settlements never change it. Deleted records never count.
 
-## Rules for future frontend analytics
+## Rules for analytics
 
 - `user_id` is who registered an expense, never who paid or owes.
 - Refunds reduce spending, but are excluded from average purchase amount and shopping frequency.
 - Group days and months by New York time, not by the UTC text.
-- Use `GET /balances` for what is owed. Never calculate it in the frontend.
+- Use `GET /balances` for what is owed. The dashboard only calculates previews before a change, always
+  labelled as estimates; `backend/test/estimate.test.ts` checks them against the real balance.

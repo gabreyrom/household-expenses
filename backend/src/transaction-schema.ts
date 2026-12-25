@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isOther, normalizeMerchant } from "./merchants.ts";
 import { datesInOrder, pageParameters, userIdParameter } from "./list-queries.ts";
 
 const MAX_FUTURE_MS = 5 * 60 * 1000;
@@ -28,12 +29,16 @@ export const amountSchema = z
 export const userIdSchema = z.int().positive();
 
 // Cc = control characters, Cs = unpaired surrogates (malformed Unicode).
-const merchantSchema = z
+const merchantText = z
   .string()
   .trim()
   .min(1)
   .max(100)
   .refine((value) => !/[\p{Cc}\p{Cs}]/u.test(value));
+
+// Validated first, so normalization never hides an invalid character. "Other"
+// is a menu option that asks for the real name, so it is not a merchant.
+const merchantSchema = merchantText.transform(normalizeMerchant).refine((name) => !isOther(name));
 
 const editableFields = z.strictObject({
   date_timestamp: timestampSchema,
@@ -54,7 +59,7 @@ export const transactionEditSchema = editableFields
 export const transactionQuerySchema = z
   .strictObject({
     ...pageParameters,
-    merchant: merchantSchema.optional(),
+    merchant: merchantText.optional(),
     user_id: userIdParameter.optional(),
     paid_by: userIdParameter.optional(),
   })

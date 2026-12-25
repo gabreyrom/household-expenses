@@ -1,0 +1,76 @@
+/* Only what the approved design (styles.css) does not define. */
+
+[hidden]{display:none!important}
+body{padding:0 env(safe-area-inset-right) 0 env(safe-area-inset-left)}
+main>.empty{padding-top:35vh}
+.empty .link,.banner .link{display:inline;color:white;text-decoration:underline}
+#notice{max-width:94vw}
+.caption{margin:7px 0 12px}
+
+/* Login */
+.login{width:min(400px,100%);margin:0 auto;padding-top:max(9vh,32px)}
+.login h1{font-size:inherit}
+.login .logo{display:flex;align-items:center;justify-content:center;margin-bottom:30px;font-size:26px}
+.login label{display:block;color:#cacbd1;font-size:13px;margin-bottom:17px}
+.login input{display:block;margin-top:6px;font-size:16px;color:white;background:#333438}
+.login .primary{width:100%;margin-top:6px}
+
+dialog .big{overflow-wrap:anywhere}
+
+/* Buttons inside a field */
+.field{position:relative}
+.field input{padding-right:58px}
+.reveal,.sign{position:absolute;right:4px;bottom:1px;width:48px;height:44px;color:var(--muted);font-size:14px;font-weight:600}
+
+/* Forms */
+.error{display:block;color:#ffaaa5;margin-top:4px;line-height:1.4}
+.error:empty{display:none}
+dialog .check{margin:3px 0;padding:14px 0}
+dialog .check input{display:inline;width:auto;margin:0 4px 0 0}
+dialog .match{display:block;margin:-8px 0 14px}
+
+/* Refresh control: outside the flow, so the approved header does not move */
+.account{position:relative;display:flex}
+.refresh{position:absolute;right:calc(100% + 6px);top:0;width:39px;height:39px;color:var(--muted);border-radius:50%}
+.refresh.loading svg{animation:turn 1s linear infinite}
+@keyframes turn{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.refresh.loading svg{animation:none}}
+
+.banner{width:min(990px,92%);margin:14px auto 0;padding:12px 18px;border-radius:18px;background:#333438;font-size:14px}
+@media(max-width:800px){.banner{width:min(540px,91%);margin:4px auto 8px}}
+
+/* Negative spending: bars share a zero line */
+.plot{position:relative;width:100%;height:147px}
+.plot .bar{position:absolute;left:12%}
+.plot::after{content:"";position:absolute;left:-4px;right:-4px;bottom:var(--zero);height:1px;background:#97979f}
+.bar.negative{border-radius:4px 4px 8px 8px}
+.track .negative{background:#858687}
+
+/* Larger touch areas that do not change the appearance */
+.logo,.avatar,.close,.link,.last,.primary,.secondary,.pill,.segment button,nav button{position:relative}
+.logo::before,.avatar::before,.close::before,.link::before,.last::before,.primary::before,.secondary::before,.pill::before,.segment button::before,nav button::before,.refresh::before{content:"";position:absolute;inset:-1px 0}
+.logo::before{inset:-8px 0}
+.avatar::before,.refresh::before{inset:-3px}
+nav button::before{inset:-4px 0}
+.close::before{inset:-6px}
+.link::before{inset:-14px -10px}
+.filters .link::before{inset:-6px 0 -21px}
+.last::before{inset:-8px 0}
+.segment button::before{inset:-6px 0}
+.empty .link::before,.banner .link::before{inset:-12px -6px}
+
+/* Keyboard focus */
+:focus-visible{outline:2px solid #f8f8f9;outline-offset:2px}
+dialog:focus-visible{outline:none}
+.card:focus-visible,.row:focus-visible,.list .row:focus-visible{outline-offset:-2px}
+
+/* iPhone: Safari zooms into fields with smaller text, and draws menus and dates in its own
+   size unless their appearance is reset (the gradients are the menu arrow) */
+@supports (-webkit-touch-callout:none){
+  input,select,.filters select,.filters input[type=date]{font-size:16px}
+  select{-webkit-appearance:none;appearance:none;min-height:46px;padding-right:32px;
+    background-image:linear-gradient(45deg,transparent 50%,#b4b4bc 50%),linear-gradient(-45deg,transparent 50%,#b4b4bc 50%);
+    background-size:5px 5px;background-position:right 18px center,right 13px center;background-repeat:no-repeat}
+  input[type=date]{-webkit-appearance:none;appearance:none;min-height:46px;text-align:left}
+  input[type=date]::-webkit-date-and-time-value{text-align:left}
+}

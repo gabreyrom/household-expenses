@@ -180,3 +180,7 @@ exports/
 *credentials*.txt
 *secrets*.json
 *secrets*.txt
+
+# Playwright (browser tests)
+test-results/
+playwright-report/

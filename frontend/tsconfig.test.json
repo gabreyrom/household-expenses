@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "typeRoots": ["../backend/node_modules/@types"],
+    "types": ["node"]
+  },
+  "include": ["src", "tests", "*.config.ts"],
+  "exclude": ["tests/browser/test-worker.ts"]
+}

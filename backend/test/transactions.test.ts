@@ -76,7 +76,7 @@ test("409 when any field differs, keeping the original", async () => {
   await post(appAs(1), body);
   const original = await rows();
   for (const change of [
-    { amount: "84.51" }, { amount: "-84.50" }, { merchant: "target" }, { paid_by: 2 },
+    { amount: "84.51" }, { amount: "-84.50" }, { merchant: "Target Optical" }, { paid_by: 2 },
     { date_timestamp: "2026-12-23T22:30:01Z" },
   ]) {
     assertFailure(await post(appAs(1), { ...body, ...change }), 409, "TRANSACTION_CONFLICT");

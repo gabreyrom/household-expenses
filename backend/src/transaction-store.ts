@@ -1,4 +1,5 @@
 import { listPage } from "./list-queries.ts";
+import { normalizeMerchant, withoutApostrophes } from "./merchants.ts";
 import type { Transaction, TransactionEdit, TransactionQuery } from "./transaction-schema.ts";
 
 export type SaveResult = "created" | "duplicate" | "deleted" | "conflict";
@@ -19,15 +20,6 @@ export async function saveTransaction(
   userId: number,
   transaction: Transaction,
 ): Promise<SaveResult> {
-  const values = [
-    transaction.transaction_id,
-    transaction.date_timestamp,
-    userId,
-    transaction.paid_by,
-    transaction.merchant,
-    transaction.amount_cents,
-  ];
-
   // The primary key decides which concurrent request wins.
   const insert = await db
     .prepare(
@@ -36,21 +28,42 @@ export async function saveTransaction(
        VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT (transaction_id) DO NOTHING`,
     )
-    .bind(...values)
+    .bind(
+      transaction.transaction_id, transaction.date_timestamp, userId, transaction.paid_by,
+      transaction.merchant, transaction.amount_cents,
+    )
     .run();
   if (insert.meta.changes === 1) return "created";
 
-  // Compare inside SQL so another user's stored values are never read.
-  const deleted = await db
+  // Compare inside SQL so another user's stored values are never read. Only the
+  // merchant is compared here, because rows from before normalization existed
+  // may hold another spelling of the same name.
+  const existing = await db
     .prepare(
-      `SELECT deleted_at IS NOT NULL AS deleted FROM transactions
-       WHERE transaction_id = ? AND date_timestamp = ? AND user_id = ? AND paid_by = ?
-         AND merchant = ? AND amount_cents = ?`,
+      `SELECT deleted_at IS NOT NULL AS deleted, merchant FROM transactions
+       WHERE transaction_id = ? AND date_timestamp = ? AND user_id = ? AND paid_by = ? AND amount_cents = ?`,
     )
-    .bind(...values)
-    .first<number>("deleted");
-  if (deleted === null) return "conflict";
-  return deleted ? "deleted" : "duplicate";
+    .bind(
+      transaction.transaction_id, transaction.date_timestamp, userId, transaction.paid_by, transaction.amount_cents,
+    )
+    .first<{ deleted: number; merchant: string }>();
+  if (!existing || normalizeMerchant(existing.merchant) !== transaction.merchant) return "conflict";
+  return existing.deleted ? "deleted" : "duplicate";
+}
+
+/**
+ * Finds every spelling: "trader joes" and "joe’s" both find "Trader Joe's", and
+ * "CVS Pharmacy" finds "CVS". A search for only an apostrophe is taken literally.
+ */
+function merchantFilter(search: string | undefined): [condition: string, value: string | undefined] {
+  const text = search && withoutApostrophes(normalizeMerchant(search));
+  // instr() instead of LIKE, so % and _ have no special meaning.
+  if (!text) return ["instr(merchant, ?) > 0", search];
+  const stored = ["'", "’", "‘", "ʼ", "′", "´", "`", "＇"].reduce(
+    (sql, apostrophe) => `replace(${sql}, '${apostrophe === "'" ? "''" : apostrophe}', '')`, "lower(merchant)",
+  );
+  // Names saved before normalization may contain repeated spaces.
+  return [`instr(replace(replace(${stored}, '  ', ' '), '  ', ' '), lower(?)) > 0`, text];
 }
 
 export async function listTransactions(db: D1Database, query: TransactionQuery) {
@@ -59,8 +72,7 @@ export async function listTransactions(db: D1Database, query: TransactionQuery) 
     { table: "transactions", id: "transaction_id", columns: COLUMNS },
     query,
     [
-      // instr() instead of LIKE, so % and _ have no special meaning.
-      ["instr(lower(merchant), lower(?)) > 0", query.merchant],
+      merchantFilter(query.merchant),
       ["user_id = ?", query.user_id],
       ["paid_by = ?", query.paid_by],
     ],
