@@ -35,7 +35,7 @@ test("an empty household is settled", async () => {
   };
   assert.deepEqual(json, {
     success: true,
-    data: { total_expenses_cents: 0, users: [{ user_id: 1, ...user }, { user_id: 2, ...user }], outstanding: null },
+    data: { total_expenses_cents: 0, equally_split_cents: 0, users: [{ user_id: 1, ...user }, { user_id: 2, ...user }], outstanding: null },
     message: "Balances calculated",
   });
 });
@@ -64,6 +64,7 @@ test("the response explains the calculation", async () => {
   await pay(2, 1, "30");
   assert.deepEqual(await getBalances(), {
     total_expenses_cents: 30000,
+    equally_split_cents: 30000,
     users: [
       { user_id: 1, expenses_paid_cents: 20000, allocated_share_cents: 15000, settlements_sent_cents: 0, settlements_received_cents: 3000, balance_cents: 2000 },
       { user_id: 2, expenses_paid_cents: 10000, allocated_share_cents: 15000, settlements_sent_cents: 3000, settlements_received_cents: 0, balance_cents: -2000 },
@@ -131,7 +132,7 @@ test("duplicate requests never change balances", async () => {
 test("balances cover all history, not one page", async () => {
   await DB.prepare(
     `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1500)
-     INSERT INTO transactions SELECT 'id' || i, '2000-01-01T00:00:00.000Z', 2, 1, 'Shop', 200, NULL, NULL FROM n`,
+     INSERT INTO transactions SELECT 'id' || i, '2000-01-01T00:00:00.000Z', 2, 1, 'Shop', 200, NULL, NULL, 50 FROM n`,
   ).run();
   await expectBalances(150000, -150000);
 });
@@ -150,7 +151,7 @@ test("the largest safe amount is exact, and larger totals are refused", async (t
   // Beyond 64 bits, where SQLite itself reports an overflow.
   await DB.prepare(
     `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1100)
-     INSERT INTO transactions SELECT 'id' || i, 't', 1, 1, 'Shop', 9007199254740991, NULL, NULL FROM n`,
+     INSERT INTO transactions SELECT 'id' || i, 't', 1, 1, 'Shop', 9007199254740991, NULL, NULL, 50 FROM n`,
   ).run();
   assertFailure(await call(dashboard(1), "GET", "/balances"), 500, "INTERNAL_ERROR");
 });

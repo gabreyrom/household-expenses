@@ -14,13 +14,16 @@ import {
   requireShortcut,
   validationFailure,
 } from "./http.ts";
+import { describeSplit, describeTransaction, notifyOther } from "./notifications.ts";
 import {
+  splitSchema,
   transactionEditSchema,
   transactionQuerySchema,
   transactionSchema,
   uuidSchema,
 } from "./transaction-schema.ts";
 import {
+  changeSplit,
   type DeletionState,
   deleteTransaction,
   editTransaction,
@@ -31,6 +34,7 @@ import {
 import { userExists } from "./users.ts";
 
 const NOT_FOUND = failure("TRANSACTION_NOT_FOUND", "No transaction has this transaction_id.");
+const DELETED = failure("TRANSACTION_DELETED", "Restore this transaction before editing it.");
 
 export const transactions = new Hono<AppEnv>();
 
@@ -52,6 +56,7 @@ transactions.post("/transactions", requireDashboardOrShortcut, async (c) => {
 
   switch (await saveTransaction(c.env.DB, c.get("userId"), parsed.data)) {
     case "created":
+      notifyOther(c, describeTransaction(parsed.data));
       return c.json({ success: true, data: parsed.data, message: "Transaction registered successfully" }, 201);
     case "duplicate":
       return c.json({ success: true, data: parsed.data, message: "Transaction already registered" }, 200);
@@ -89,10 +94,25 @@ transactions.patch("/transactions/:id", requireDashboard, async (c) => {
 
   const result = await editTransaction(c.env.DB, id.data, edit.data);
   if (result === "missing") return c.json(NOT_FOUND, 404);
-  if (result === "deleted") {
-    return c.json(failure("TRANSACTION_DELETED", "Restore this transaction before editing it."), 409);
-  }
+  if (result === "deleted") return c.json(DELETED, 409);
   return c.json({ success: true, data: result, message: "Transaction updated" });
+});
+
+// Separate from other edits: only this change notifies the other person.
+transactions.put("/transactions/:id/split", requireDashboard, async (c) => {
+  const id = uuidSchema.safeParse(c.req.param("id"));
+  if (!id.success) return c.json(fieldFailure("transaction_id"), 400);
+  const body = await readJson(c);
+  if (body === undefined) return c.json(INVALID_JSON, 400);
+  const split = splitSchema.safeParse(body);
+  if (!split.success) return c.json(validationFailure(split.error), 400);
+
+  const result = await changeSplit(c.env.DB, id.data, split.data.user_1_percent);
+  if (result === "missing") return c.json(NOT_FOUND, 404);
+  if (result === "deleted") return c.json(DELETED, 409);
+  const { transaction, previousPercent } = result;
+  if (transaction.user_1_percent !== previousPercent) notifyOther(c, describeSplit(transaction, previousPercent));
+  return c.json({ success: true, data: transaction, message: "Split updated" });
 });
 
 async function changeDeletion(

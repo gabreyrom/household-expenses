@@ -16,11 +16,13 @@
     "logs": { "enabled": true, "invocation_logs": false },
     "traces": { "enabled": false }
   },
-  // Set with "wrangler secret put". A deployment fails while either is missing.
-  "secrets": { "required": ["PASSWORD_HMAC_KEY", "LOGIN_SALT_KEY"] },
+  // Set with "wrangler secret put". A deployment fails while any is missing.
+  "secrets": { "required": ["PASSWORD_HMAC_KEY", "LOGIN_SALT_KEY", "VAPID_KEYS"] },
   // Per sender, for both login endpoints together. One login uses two requests.
   "ratelimits": [
-    { "name": "LOGIN_RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }
+    { "name": "LOGIN_RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } },
+    // Per person, for turning notifications on or off.
+    { "name": "PUSH_RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } }
   ],
   // The frontend. Only this build folder is public; every other path reaches the
   // Worker. "wrangler dev" and "wrangler deploy" always build it first.

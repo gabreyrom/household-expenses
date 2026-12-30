@@ -6,7 +6,7 @@ import { appAs, assertFailure, call, dashboard, DB, failingDb, send } from "./he
 type Seed = { id: string; at?: string; user?: number; payer?: number; merchant?: string; cents?: number; deleted?: boolean };
 const seed = (...rows: Seed[]) =>
   DB.batch(rows.map(({ id, at = "2026-06-15T12:00:00.000Z", user = 1, payer = 1, merchant = "Shop", cents = 100, deleted }) =>
-    DB.prepare("INSERT INTO transactions VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    DB.prepare("INSERT INTO transactions VALUES (?, ?, ?, ?, ?, ?, ?, ?, 50)")
       .bind(id, at, user, payer, merchant, cents, deleted ? "2026-06-16T00:00:00.000Z" : null, deleted ? 2 : null)));
 
 async function list(params: Record<string, string> = {}) {
@@ -30,7 +30,7 @@ test("rows include every field, in integer cents and UTC", async () => {
   await seed({ id: "a", user: 1, payer: 2, merchant: "Café", cents: -1234 });
   assert.deepEqual((await list()).transactions, [{
     transaction_id: "a", date_timestamp: "2026-06-15T12:00:00.000Z", user_id: 1, paid_by: 2,
-    merchant: "Café", amount_cents: -1234, deleted_at: null, deleted_by: null,
+    merchant: "Café", amount_cents: -1234, user_1_percent: 50, deleted_at: null, deleted_by: null,
   }]);
 });
 
@@ -143,7 +143,7 @@ test("rows added or deleted between pages do not shift later pages", async () =>
 test("the default page is 100 and the maximum 1000", async () => {
   await DB.prepare(
     `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1001)
-     INSERT INTO transactions SELECT 'id' || i, '2026-06-15T12:00:00.000Z', 1, 1, 'Shop', i, NULL, NULL FROM n`,
+     INSERT INTO transactions SELECT 'id' || i, '2026-06-15T12:00:00.000Z', 1, 1, 'Shop', i, NULL, NULL, 50 FROM n`,
   ).run();
   assert.equal((await list()).transactions.length, 100);
   const first = await list({ limit: "1000" });

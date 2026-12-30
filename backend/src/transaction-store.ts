@@ -10,10 +10,10 @@ export type DeletionState = {
   deleted_by: number | null;
 };
 
-export type StoredTransaction = Transaction & DeletionState & { user_id: number };
+export type StoredTransaction = Transaction & DeletionState & { user_id: number; user_1_percent: number };
 
 const COLUMNS =
-  "transaction_id, date_timestamp, user_id, paid_by, merchant, amount_cents, deleted_at, deleted_by";
+  "transaction_id, date_timestamp, user_id, paid_by, merchant, amount_cents, user_1_percent, deleted_at, deleted_by";
 
 export async function saveTransaction(
   db: D1Database,
@@ -105,6 +105,25 @@ export async function editTransaction(
   const exists = await db
     .prepare("SELECT 1 FROM transactions WHERE transaction_id = ?").bind(id).first();
   return exists ? "deleted" : "missing";
+}
+
+/** Changes the split of an active transaction, and reports the one that it replaced. */
+export async function changeSplit(
+  db: D1Database, id: string, percent: number,
+): Promise<{ transaction: StoredTransaction; previousPercent: number } | "deleted" | "missing"> {
+  // One transaction, so of several identical requests only the first sees a difference.
+  const [before, updated] = await db.batch<any>([
+    db.prepare("SELECT user_1_percent FROM transactions WHERE transaction_id = ?").bind(id),
+    db.prepare(
+      `UPDATE transactions SET user_1_percent = ?
+       WHERE transaction_id = ? AND deleted_at IS NULL
+       RETURNING ${COLUMNS}`,
+    ).bind(percent, id),
+  ]);
+  const previous = before!.results[0];
+  if (!previous) return "missing";
+  const transaction: StoredTransaction | undefined = updated!.results[0];
+  return transaction ? { transaction, previousPercent: previous.user_1_percent } : "deleted";
 }
 
 // Each change is one atomic statement; null means the transaction does not exist.

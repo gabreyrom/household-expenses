@@ -20,8 +20,15 @@ for (const file of readdirSync(migrations).sort()) {
 }
 await DB.prepare("INSERT INTO users VALUES (1, 'test-user-1'), (2, 'test-user-2')").run();
 beforeEach(async () => {
-  await DB.batch([DB.prepare("DELETE FROM transactions"), DB.prepare("DELETE FROM settlements")]);
+  await DB.batch(["transactions", "settlements", "push_subscriptions"].map((table) => DB.prepare(`DELETE FROM ${table}`)));
 });
+
+/** Like the real one, but the test can wait for the work that continues after a response. */
+export function executionContext() {
+  const work: Promise<unknown>[] = [];
+  const context = { waitUntil: (promise: Promise<unknown>) => { work.push(promise); }, passThroughOnException() {} };
+  return { context: context as unknown as ExecutionContext, finished: () => Promise.all(work) };
+}
 
 // Test-only identity: the real application, with this instead of authentication.
 // null means an identity whose source is missing.
@@ -46,11 +53,13 @@ export async function post(
   body: unknown,
   { db = DB, headers = {} }: { db?: D1Database; headers?: Record<string, string> } = {},
 ) {
+  const { context, finished } = executionContext();
   const response = await app.request(
     "/transactions",
     { method: "POST", headers, body: typeof body === "string" ? body : JSON.stringify(body) },
-    { DB: db },
+    { DB: db }, context,
   );
+  await finished();
   return { status: response.status, json: (await response.json()) as any };
 }
 
@@ -76,9 +85,11 @@ export const dashboard = (userId: number) => appAs(userId, "dashboard");
 export async function call(
   app: Hono<AppEnv>, method: string, path: string, body?: unknown, db: D1Database = DB,
 ) {
+  const { context, finished } = executionContext();
   const response = await app.request(
-    path, { method, ...(body !== undefined && { body: JSON.stringify(body) }) }, { DB: db },
+    path, { method, ...(body !== undefined && { body: JSON.stringify(body) }) }, { DB: db }, context,
   );
+  await finished();
   return { status: response.status, json: (await response.json()) as any, headers: response.headers };
 }
 

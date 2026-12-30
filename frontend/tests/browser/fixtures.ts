@@ -1,7 +1,7 @@
 import { type APIRequestContext, type BrowserContext, expect, type Page, test as base } from "@playwright/test";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { derivePasswordKey, PASSWORD_ITERATIONS } from "../../../backend/src/password-key.ts";
@@ -12,13 +12,14 @@ export { expect, type Page };
 const BACKEND = resolve(import.meta.dirname, "../../../backend");
 const MIGRATIONS = resolve(BACKEND, "../database/migrations");
 const HMAC_KEY = "5".repeat(64);
+const VAPID_KEYS = execFileSync(process.execPath, [join(BACKEND, "scripts/vapid-keys.ts")], { encoding: "utf8" });
 export const PASSWORD = "synthetic test password";
 export const USERNAME = "blue-heron";
 const SALT = "1".repeat(32);
 
 type Statement = [sql: string, ...values: unknown[]];
 export type Expense = {
-  id?: string; at?: string; by?: number; paid_by?: number; merchant?: string; cents?: number; deleted?: boolean;
+  id?: string; at?: string; by?: number; paid_by?: number; merchant?: string; cents?: number; percent?: number; deleted?: boolean;
 };
 export type Payment = {
   id?: string; at?: string; created?: string; from?: number; cents?: number; method?: string; deleted?: boolean;
@@ -42,13 +43,13 @@ export class Server {
     return results;
   }
 
-  rows = async (table: "transactions" | "settlements" | "sessions") => (await this.sql([`SELECT * FROM ${table}`]))[0]!;
+  rows = async (table: "transactions" | "settlements" | "sessions" | "push_subscriptions") => (await this.sql([`SELECT * FROM ${table}`]))[0]!;
 
   expenses = (...items: Expense[]) => this.sql(...items.map((item): Statement => [
-    "INSERT INTO transactions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO transactions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     item.id ?? randomUUID(), item.at ?? "2026-12-10T17:00:00.000Z", item.by ?? 1, item.paid_by ?? 1,
     item.merchant ?? "Target", item.cents ?? 1000,
-    item.deleted ? "2026-12-11T00:00:00.000Z" : null, item.deleted ? 1 : null,
+    item.deleted ? "2026-12-11T00:00:00.000Z" : null, item.deleted ? 1 : null, item.percent ?? 50,
   ]));
 
   payments = (...items: Payment[]) => this.sql(...items.map((item): Statement => [
@@ -57,6 +58,9 @@ export class Server {
     item.cents ?? 1000, item.method ?? "zelle", item.created ?? "2026-12-10T17:00:00.000Z",
     item.deleted ? "2026-12-11T00:00:00.000Z" : null, item.deleted ? 1 : null,
   ]));
+
+  /** Addresses of the push messages since the last call. The test Worker never really sends them. */
+  pushes = async (): Promise<string[]> => (await this.request.get(`${this.url}/__pushes`)).json();
 
   /** Gives this browser a real session, without repeating the slow password step in every test. */
   async signIn(context: BrowserContext, userId = 1) {
@@ -78,10 +82,12 @@ export const test = base.extend<{ server: Server; problems: string[] }, { starte
     delete config.build; // "npm run test:browser" has just built it
     delete config.$schema;
     config.main = resolve(import.meta.dirname, "test-worker.ts");
-    config.assets.directory = resolve(BACKEND, config.assets.directory);
-    config.ratelimits[0].simple.limit = 1000;
+    // Wrangler restarts whenever its assets change, even if only a file synchronizer touched them.
+    cpSync(resolve(BACKEND, config.assets.directory), join(directory, "assets"), { recursive: true });
+    config.assets.directory = join(directory, "assets");
+    for (const { simple } of config.ratelimits) simple.limit = 1000;
     writeFileSync(join(directory, "wrangler.json"), JSON.stringify(config));
-    writeFileSync(join(directory, ".dev.vars"), `PASSWORD_HMAC_KEY=${HMAC_KEY}\nLOGIN_SALT_KEY=${"6".repeat(64)}\n`);
+    writeFileSync(join(directory, ".dev.vars"), `PASSWORD_HMAC_KEY=${HMAC_KEY}\nLOGIN_SALT_KEY=${"6".repeat(64)}\nVAPID_KEYS=${VAPID_KEYS}\n`);
     const wrangler = spawn(join(BACKEND, "node_modules/.bin/wrangler"), [
       "dev", "--local-protocol", "https", "--port", String(port), "--inspector-port", String(9400 + worker.parallelIndex),
       "--config", join(directory, "wrangler.json"), "--persist-to", join(directory, "state"),
@@ -122,7 +128,7 @@ export const test = base.extend<{ server: Server; problems: string[] }, { starte
 
   server: async ({ started }, use) => {
     await started.sql(
-      ["DELETE FROM transactions"], ["DELETE FROM settlements"], ["DELETE FROM sessions"],
+      ["DELETE FROM transactions"], ["DELETE FROM settlements"], ["DELETE FROM sessions"], ["DELETE FROM push_subscriptions"],
       ["UPDATE credentials SET failed_attempts = 0, locked_until = NULL"],
     );
     await use(started);

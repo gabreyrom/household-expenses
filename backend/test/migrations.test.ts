@@ -119,7 +119,7 @@ test("migrating a populated v1.0 database preserves every record", (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /resulting schema verified/);
   assert.deepEqual(query(ROWS), before.map((row: any) => (
-    { ...row, paid_by: row.user_id, deleted_at: null, deleted_by: null }
+    { ...row, paid_by: row.user_id, user_1_percent: 50, deleted_at: null, deleted_by: null }
   )));
   assert.deepEqual(query("SELECT * FROM users"), users);
 

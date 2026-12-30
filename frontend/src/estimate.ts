@@ -1,7 +1,8 @@
+import { EQUAL_SPLIT, sharesOf } from "../../backend/src/split.ts";
 import type { Balances, Outstanding } from "./types.ts";
 
 export type Change =
-  | { kind: "expense"; paid_by: number; cents: number }
+  | { kind: "expense"; paid_by: number; cents: number; user_1_percent: number }
   | { kind: "settlement"; from: number; to: number; cents: number };
 
 /**
@@ -15,9 +16,12 @@ export function estimateAfter(balances: Balances, change: Change): Outstanding |
   if (change.kind === "settlement") {
     balance_cents += change.from === 2 ? change.cents : -change.cents;
   } else {
-    // User 2's share is half of the total, truncated toward zero.
-    const share = Math.trunc((balances.total_expenses_cents + change.cents) / 2);
-    balance_cents += second.allocated_share_cents - share + (change.paid_by === 2 ? change.cents : 0);
+    // 50/50 transactions are divided together, any other split on its own.
+    const before = balances.equally_split_cents;
+    const share = change.user_1_percent === EQUAL_SPLIT
+      ? sharesOf(before + change.cents, EQUAL_SPLIT)[1] - sharesOf(before, EQUAL_SPLIT)[1]
+      : sharesOf(change.cents, change.user_1_percent)[1];
+    balance_cents += (change.paid_by === 2 ? change.cents : 0) - share;
   }
   if (balance_cents === 0) return null;
   const [from_user_id, to_user_id] = balance_cents < 0 ? [2, 1] : [1, 2];

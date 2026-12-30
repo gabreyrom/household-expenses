@@ -4,11 +4,13 @@
   "description": "",
   "scripts": {
     "dev": "wrangler dev",
+    "preview": "node scripts/preview.ts",
     "typecheck": "wrangler types && tsc && tsc -p tsconfig.test.json",
     "test": "node --test \"test/*.test.ts\"",
     "db:check": "node scripts/migrate.ts --check",
     "db:migrate": "node scripts/migrate.ts",
-    "credentials": "node scripts/credentials.ts"
+    "credentials": "node scripts/credentials.ts",
+    "vapid-keys": "node scripts/vapid-keys.ts"
   },
   "keywords": [],
   "author": "",

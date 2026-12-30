@@ -1,12 +1,14 @@
+import { EQUAL_SPLIT, sharesOf } from "../../backend/src/split.ts";
 import { isOther, MERCHANT_NAMES, normalizeMerchant, OTHER } from "../../backend/src/merchants.ts";
-import { api, type ApiError, SessionEnded } from "./api.ts";
+import { api, ApiError, ConnectionError, SessionEnded } from "./api.ts";
 import { formatDay, timestampFor, today } from "./dates.ts";
 import { closeSheet, h, notify, openSheet } from "./dom.ts";
 import { type Change, estimateAfter } from "./estimate.ts";
 import { saveOnSubmit } from "./forms.ts";
 import { parseCents, toDecimal, usd } from "./money.ts";
+import { disablePush, enablePush, type PushStatus, syncPush } from "./push.ts";
 import { nameOf, otherMember, type Settlement, state, type Transaction } from "./state.ts";
-import type { Balances, Outstanding } from "./types.ts";
+import type { Balances, Member, Outstanding } from "./types.ts";
 import { owesHowMuch, METHODS } from "./words.ts";
 
 const LONG_DATE = { year: "numeric", month: "long", day: "numeric" } as const;
@@ -33,17 +35,18 @@ function readDay(fields: FormData, showError: (message: string) => void): string
 // --- Details, deletion and restoration ---
 
 function recordSheet(heading: string, summary: string, cents: number, who: string, deleted: boolean, options: {
-  path: string; change: Change; edit?: () => void;
+  path: string; change: Change; edit?: () => void; split?: HTMLElement;
 }) {
   const choices = h("div", {},
     options.edit && h("button", { class: "primary", type: "button", onclick: options.edit }, "Edit expense"),
     secondary(deleted ? "Restore" : "Delete", confirm, !deleted));
-  openSheet(heading, h("p", {}, summary), h("div", { class: "big" }, usd(cents)), h("p", {}, who), choices);
+  openSheet(heading, h("p", {}, summary), h("div", { class: "big" }, usd(cents)), h("p", {}, who), options.split, choices);
 
   function confirm() {
     const estimate = h("p", { class: "muted" }, "Estimating the balance…");
     const form = h("form", {}, estimate, primary(deleted ? "Confirm restore" : "Confirm deletion"),
       secondary("Cancel", closeSheet));
+    options.split?.remove(); // one decision at a time
     choices.replaceWith(form);
     saveOnSubmit(form, {
       prepare: () => () =>
@@ -58,12 +61,62 @@ function recordSheet(heading: string, summary: string, cents: number, who: strin
   }
 }
 
+/** Who bears how much. Only here can it be changed; a deleted transaction must be restored first. */
+function splitSection(item: Transaction, deleted: boolean) {
+  const [first, second] = state.data!.members as [Member, Member];
+  const side = ({ user_name }: Member) => ({ name: user_name, percent: h("small"), amount: h("b") });
+  const sides = [side(first), side(second)] as const;
+  const slider = h("input", {
+    type: "range", name: "split", min: 0, max: 100, step: 5, value: item.user_1_percent,
+    "aria-label": `${first.user_name}'s share`, oninput: show,
+  });
+  const reset = h("button", { class: "link", type: "button", onclick: () => {
+    slider.value = String(EQUAL_SPLIT);
+    show();
+    slider.focus(); // this button is now disabled, so it cannot keep the focus
+  } }, "Reset to 50/50");
+  const save = primary("Save split");
+
+  function show() {
+    const percent = Number(slider.value);
+    const shares = sharesOf(item.amount_cents, percent);
+    sides.forEach(({ name, percent: text, amount }, i) => {
+      text.textContent = `${name} · ${i ? 100 - percent : percent}%`;
+      amount.textContent = usd(shares[i]!);
+    });
+    slider.setAttribute("aria-valuetext", sides.map((each) => `${each.percent.textContent}, ${each.amount.textContent}`).join("; "));
+    slider.style.setProperty("--value", String(percent / 100));
+    reset.disabled = percent === EQUAL_SPLIT;
+    save.disabled = percent === item.user_1_percent;
+  }
+  show();
+
+  const content = [
+    h("h3", {}, "Split"),
+    h("div", { class: "between shares" }, ...sides.map(({ percent, amount }) => h("div", {}, percent, amount))),
+  ];
+  if (deleted) return h("section", { class: "split" }, ...content);
+  const form = h("form", { class: "split" }, ...content, slider, h("div", { class: "between" }, reset, save));
+  saveOnSubmit(form, {
+    saved: "Split updated",
+    prepare() {
+      const user_1_percent = Number(slider.value);
+      return () => api("PUT", `/transactions/${item.id}/split`, { user_1_percent });
+    },
+  });
+  return form;
+}
+
 export function transactionSheet(item: Transaction) {
   const deleted = item.deleted_at !== null;
   recordSheet("Transaction", `${item.merchant} · ${formatDay(item.day, LONG_DATE)}`, item.amount_cents,
     `Paid by ${nameOf(item.paid_by)}`, deleted, {
       path: `/transactions/${item.id}`,
-      change: { kind: "expense", paid_by: item.paid_by, cents: deleted ? item.amount_cents : -item.amount_cents },
+      change: {
+        kind: "expense", paid_by: item.paid_by, cents: deleted ? item.amount_cents : -item.amount_cents,
+        user_1_percent: item.user_1_percent,
+      },
+      split: splitSection(item, deleted),
       ...(!deleted && { edit: () => expenseSheet(item) }),
     });
 }
@@ -268,6 +321,50 @@ function confirmPayment(payment: Payment, balances: Balances | null, warnings: W
 
 // --- Profile ---
 
+const PUSH_STATUS: Record<PushStatus, string> = {
+  on: "This device is notified when the other person adds an expense, refund or payment, or changes a split.",
+  off: "Off on this device.",
+  blocked: "Blocked. Allow notifications for DuoExpenses in this device's settings.",
+  unsupported: "This browser does not support notifications.",
+};
+// Only Safari on iPhone and iPad has this property. There, notifications need the installed app.
+const needsHomeScreen = () => (navigator as { standalone?: boolean }).standalone === false;
+
+function notificationSetting() {
+  let publicKey = "";
+  const status = h("small", { id: "push-status", role: "status" }, "Checking…");
+  const toggle = h("input", {
+    type: "checkbox", role: "switch", name: "notifications", disabled: true, "aria-describedby": "push-status",
+    // Without a pause before it, so that Safari accepts the tap as the reason for its prompt.
+    onchange: () => void update(toggle.checked ? enablePush(publicKey) : disablePush(), !toggle.checked),
+  });
+
+  async function update(change: Promise<PushStatus>, before: boolean) {
+    toggle.disabled = true;
+    status.textContent = "Checking…";
+    try {
+      const result = await change;
+      toggle.checked = result === "on";
+      toggle.disabled = result === "blocked" || result === "unsupported";
+      status.textContent = result === "unsupported" && needsHomeScreen()
+        ? "To get notifications, add DuoExpenses to your Home Screen and open it from there." : PUSH_STATUS[result];
+    } catch (problem) {
+      if (problem instanceof SessionEnded) return;
+      toggle.checked = before;
+      toggle.disabled = !publicKey;
+      status.textContent = problem instanceof ApiError || problem instanceof ConnectionError
+        ? problem.message : "Notifications could not be changed. Try again.";
+    }
+  }
+
+  // The key is fetched now, because nothing may delay the prompt later.
+  void update(syncPush().then(async (current) => {
+    if (current !== "unsupported") publicKey = (await api("GET", "/push/key")).public_key;
+    return current;
+  }), false);
+  return h("div", { class: "setting" }, h("label", { class: "check" }, "Notifications", toggle), status);
+}
+
 export function profileSheet(signOut: () => Promise<void>) {
   const error = h("small", { class: "danger error", role: "alert" });
   const button = h("button", { class: "secondary", type: "button", onclick: async () => {
@@ -283,6 +380,6 @@ export function profileSheet(signOut: () => Promise<void>) {
       else notify(message, 5000); // the profile was closed meanwhile
     }
   } }, "Sign out");
-  openSheet("DuoExpenses", h("p", {}, "Signed in as ", h("b", {}, state.user!.user_name)), error, button);
+  openSheet("DuoExpenses", h("p", {}, "Signed in as ", h("b", {}, state.user!.user_name)), notificationSetting(), error, button);
 }
 

@@ -90,6 +90,9 @@ const FIELD_FAILURES: Record<string, [code: string, message: string]> = {
   confirmed_duplicate_ids: [
     "INVALID_CONFIRMED_DUPLICATES", "confirmed_duplicate_ids must be a list of at most 100 settlement UUIDs.",
   ],
+  user_1_percent: ["INVALID_SPLIT", "user_1_percent must be a multiple of 5 from 0 to 100."],
+  endpoint: ["INVALID_ENDPOINT", "endpoint must be the address of a supported browser's push service."],
+  keys: ["INVALID_KEYS", "keys must be the p256dh and auth keys of a push subscription."],
   start_date: ["INVALID_START_DATE", `start_date ${DATE_RULE}`],
   end_date: ["INVALID_END_DATE", `end_date ${DATE_RULE}`],
   status: ["INVALID_STATUS", "status must be active, deleted or all."],

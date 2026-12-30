@@ -14,6 +14,7 @@ Requests and responses are JSON. Credentials, limits and frontend rules are expl
 | `POST /transactions` | yes | yes | Register an expense or refund |
 | `GET /transactions` | no | yes | List transactions |
 | `PATCH /transactions/:id` | no | yes | Edit an active transaction |
+| `PUT /transactions/:id/split` | no | yes | Change who bears how much |
 | `DELETE /transactions/:id` | no | yes | Soft-delete |
 | `POST /transactions/:id/restore` | no | yes | Restore |
 | `GET /users` | no | yes | List household members |
@@ -22,6 +23,10 @@ Requests and responses are JSON. Credentials, limits and frontend rules are expl
 | `DELETE /settlements/:id` | no | yes | Soft-delete |
 | `POST /settlements/:id/restore` | no | yes | Restore |
 | `GET /balances` | no | yes | Who owes whom |
+| `GET /push/key` | no | yes | Public key for subscribing a browser |
+| `POST /push/subscriptions` | no | yes | Turn notifications on for this device |
+| `POST /push/subscriptions/sync` | no | yes | Is this device on, for this person? |
+| `DELETE /push/subscriptions` | no | yes | Turn notifications off for this device |
 
 ## Conventions
 
@@ -43,11 +48,11 @@ Requests and responses are JSON. Credentials, limits and frontend rules are expl
 | 401 | `UNAUTHORIZED`; `LOGIN_FAILED` |
 | 403 | `FORBIDDEN`; `CSRF_REJECTED`: not sent by the dashboard's own origin; `HTTPS_REQUIRED` |
 | 413 | `BODY_TOO_LARGE`: over 1 KiB for `/auth/*`, 16 KiB elsewhere |
-| 429 | `TOO_MANY_REQUESTS`: too many login requests; wait a minute |
+| 429 | `TOO_MANY_REQUESTS`: too many login or notification requests; wait a minute |
 | 404 | `NOT_FOUND`, `TRANSACTION_NOT_FOUND`, `SETTLEMENT_NOT_FOUND` |
 | 409 | `TRANSACTION_CONFLICT`, `TRANSACTION_DELETED`, `SETTLEMENT_CONFLICT`, `SETTLEMENT_DELETED`, `POTENTIAL_DUPLICATE_SETTLEMENT`, `OVERPAYMENT_CONFIRMATION_REQUIRED` |
 | 500 | `INTERNAL_ERROR`, `AUTH_NOT_CONFIGURED`, `INVALID_HOUSEHOLD_CONFIGURATION` |
-| 503 | `DATABASE_UNAVAILABLE`: temporary; retry with the same ID |
+| 503 | `DATABASE_UNAVAILABLE`: temporary; retry with the same ID. `PUSH_NOT_CONFIGURED` |
 
 ## Authentication
 
@@ -150,6 +155,16 @@ Pages are not a frozen snapshot: remove repeated IDs, and reload after editing.
 Send any of `merchant`, `amount`, `date_timestamp`, `paid_by`. Returns the full transaction.
 Deleted transactions must be restored first. If two people edit the same field, the last one wins.
 
+### `PUT /transactions/:id/split`
+
+```json
+{ "user_1_percent": 70 }
+```
+
+Gabriel's percentage: a multiple of 5 from 0 to 100. Conner has the rest. Returns the full transaction.
+New transactions are always 50/50; `POST` and `PATCH` do not accept this field. The percentages belong
+to the people, so changing `paid_by` or `amount` keeps them. The last change wins.
+
 ### Delete and restore
 
 Both return `transaction_id`, `deleted_at` and `deleted_by`, and can be repeated safely. Repeating
@@ -200,6 +215,7 @@ Accepts `start_date`, `end_date`, `status`, `limit` and `cursor` as above, plus 
 ```json
 {
   "total_expenses_cents": 30000,
+  "equally_split_cents": 30000,
   "users": [
     { "user_id": 1, "expenses_paid_cents": 20000, "allocated_share_cents": 15000, "settlements_sent_cents": 0, "settlements_received_cents": 3000, "balance_cents": 2000 },
     { "user_id": 2, "expenses_paid_cents": 10000, "allocated_share_cents": 15000, "settlements_sent_cents": 3000, "settlements_received_cents": 0, "balance_cents": -2000 }
@@ -212,10 +228,25 @@ Accepts `start_date`, `end_date`, `status`, `limit` and `cursor` as above, plus 
 
 - Positive: this person is owed money. Negative: this person owes money. `outstanding` is `null`
   when both are zero.
-- **Rounding:** the cumulative net total is split once. Conner's share is half, truncated toward
+- **Rounding, 50/50:** the cumulative net total of these transactions (`equally_split_cents`) is split once. Conner's share is half, truncated toward
   zero; Gabriel's is the rest, so he absorbs any odd cent. 10001 becomes 5001 and 5000; -101
   becomes -51 and -50.
+- **Rounding, any other split:** each transaction is split on its own. Conner's share is truncated toward
+  zero and Gabriel has the rest. `backend/src/split.ts` has this rule; the dashboard also uses it to show
+  the shares of a single transaction, so odd cents of several 50/50 transactions can differ by a cent
+  from the balance, as they always could.
 - Refunds lower the total. Settlements never change it. Deleted records never count.
+
+## Notifications
+
+`POST /push/subscriptions` takes `endpoint` and `keys` (`p256dh`, `auth`) from the browser's
+`PushSubscription`. The other two take `{ "endpoint": "..." }`, or `null` if the browser has none.
+All answer `{ "enabled": true | false }`.
+
+After a new expense, refund or settlement, or a real change of a split, the person who did **not** make
+the request is notified on all their devices. A Shortcut counts as its owner. Retries, unchanged splits,
+other edits, deletions and restorations notify nobody. A message is sent once, after the answer, and a
+failure is only logged: it never affects the request and is not repeated.
 
 ## Rules for analytics
 

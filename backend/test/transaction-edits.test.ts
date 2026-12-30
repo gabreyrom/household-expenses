@@ -12,7 +12,7 @@ test("each field can be edited alone, keeping everything else", async () => {
   const { transaction_id: id } = await register(1);
   let expected: any = {
     transaction_id: id, date_timestamp: "2026-12-23T22:30:00.000Z", user_id: 1, paid_by: 1,
-    merchant: "Target", amount_cents: 8450, deleted_at: null, deleted_by: null,
+    merchant: "Target", amount_cents: 8450, user_1_percent: 50, deleted_at: null, deleted_by: null,
   };
   for (const [body, stored] of [
     [{ merchant: "  Trader Joe's " }, { merchant: "Trader Joe's" }],
@@ -26,7 +26,7 @@ test("each field can be edited alone, keeping everything else", async () => {
     assert.equal(status, 200);
     assert.deepEqual(json, { success: true, data: expected, message: "Transaction updated" });
   }
-  const { deleted_at, deleted_by, ...row } = expected;
+  const { deleted_at, deleted_by, user_1_percent, ...row } = expected;
   assert.deepEqual(await rows(), [row]);
 });
 
@@ -42,7 +42,7 @@ test("invalid edits change nothing", async () => {
     [{ merchant: "OK", amount: "bad" }, "INVALID_AMOUNT"],
     [{ transaction_id: id }, "UNEXPECTED_FIELD"], [{ merchant: "OK", user_id: 2 }, "UNEXPECTED_FIELD"],
     [{ deleted_at: null }, "UNEXPECTED_FIELD"], [{ deleted_by: 1 }, "UNEXPECTED_FIELD"],
-    [{ amount_cents: 1 }, "UNEXPECTED_FIELD"],
+    [{ amount_cents: 1 }, "UNEXPECTED_FIELD"], [{ user_1_percent: 70 }, "UNEXPECTED_FIELD"],
   ] as const) {
     assertFailure(await edit(id, body), 400, code);
   }

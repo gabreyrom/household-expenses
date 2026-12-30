@@ -127,7 +127,12 @@ test("v1.2 to v1.3 preserves every existing record and definition", (t) => {
   );
   assert.match(output, /Pending migrations: 0004_authentication\.sql/);
   assert.match(output, /resulting schema verified/);
-  assert.deepEqual(snapshot(), before);
+  // v1.4, applied in the same run, adds one column to transactions and nothing else to these tables.
+  const [users, transactions, settlements, definitions] = snapshot();
+  assert.deepEqual([users, settlements], [before[0], before[2]]);
+  assert.deepEqual(transactions, before[1].map((row: any) => ({ ...row, user_1_percent: 50 })));
+  const others = (rows: any[]) => rows.filter(({ name }) => name !== "transactions");
+  assert.deepEqual(others(definitions), others(before[3]));
   assert.deepEqual(query("SELECT * FROM credentials"), []);
   assert.deepEqual(query("SELECT * FROM sessions"), []);
   assert.deepEqual(query("PRAGMA foreign_key_check"), []);

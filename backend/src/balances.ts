@@ -6,8 +6,9 @@ import { type AppEnv, requireDashboard } from "./http.ts";
  * The only definition of a balance, shared by GET /balances and the overpayment
  * check. Defines a `balances` table with one row per user, from active records.
  *
- * SQLite integer division truncates toward zero, so user 2's share is total / 2
- * and user 1 takes the rest, including any odd cent.
+ * SQLite integer division truncates toward zero. All 50/50 transactions are added
+ * first and divided once, so their odd cents do not accumulate. Any other split is
+ * divided per transaction, as in split.ts. User 1 always takes the rest.
  */
 export const BALANCES_CTE = `
   ledger AS (
@@ -20,10 +21,18 @@ export const BALANCES_CTE = `
         WHERE deleted_at IS NULL AND to_user_id = users.user_id) AS received
     FROM users
   ),
-  household AS (SELECT SUM(paid) AS total FROM ledger),
+  household AS (
+    SELECT SUM(paid) AS total,
+      (SELECT COALESCE(SUM(amount_cents), 0) FROM transactions
+        WHERE deleted_at IS NULL AND user_1_percent = 50) AS equally_split,
+      (SELECT COALESCE(SUM(amount_cents * (100 - user_1_percent) / 100), 0) FROM transactions
+        WHERE deleted_at IS NULL AND user_1_percent != 50) AS custom_share
+    FROM ledger
+  ),
   shares AS (
-    SELECT ledger.*, total,
-      CASE user_id WHEN 1 THEN total - total / 2 ELSE total / 2 END AS share
+    SELECT ledger.*, total, equally_split,
+      CASE user_id WHEN 1 THEN total - equally_split / 2 - custom_share
+        ELSE equally_split / 2 + custom_share END AS share
     FROM ledger, household
   ),
   balances AS (SELECT *, paid - share + sent - received AS balance FROM shares)`;
@@ -45,7 +54,7 @@ export async function calculateBalances(db: D1Database) {
   const [result] = await householdBatch(db, [
     db.prepare(
       `WITH ${BALANCES_CTE}
-       SELECT user_id, ${["total", "paid", "share", "sent", "received", "balance"].map(asText).join(", ")}
+       SELECT user_id, ${["total", "equally_split", "paid", "share", "sent", "received", "balance"].map(asText).join(", ")}
        FROM balances ORDER BY user_id`,
     ),
   ]);
@@ -62,6 +71,7 @@ export async function calculateBalances(db: D1Database) {
   const creditor = users.find((user) => user.balance_cents > 0);
   return {
     total_expenses_cents: safeCents(rows[0].total),
+    equally_split_cents: safeCents(rows[0].equally_split),
     users,
     outstanding: debtor && creditor
       ? { from_user_id: debtor.user_id, to_user_id: creditor.user_id, amount_cents: creditor.balance_cents }

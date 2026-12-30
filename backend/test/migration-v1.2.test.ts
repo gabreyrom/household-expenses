@@ -119,7 +119,7 @@ test("v1.1 to v1.2 preserves active and deleted records", (t) => {
   );
   assert.match(output, /Pending migrations: 0003_shared_finances\.sql/);
   assert.match(output, /resulting schema verified/);
-  assert.deepEqual(query(ROWS), before.map((row: any) => ({ ...row, paid_by: row.user_id })));
+  assert.deepEqual(query(ROWS), before.map((row: any) => ({ ...row, paid_by: row.user_id, user_1_percent: 50 })));
   assert.deepEqual(query("PRAGMA foreign_key_check"), []);
   assert.deepEqual(query("SELECT * FROM settlements"), []);
   assert.deepEqual(findProblems(query(SCHEMA_QUERY), migrationFiles()), []);

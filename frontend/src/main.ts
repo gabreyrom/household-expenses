@@ -1,6 +1,7 @@
 import { api, ApiError, SessionEnded, whenSessionEnds } from "./api.ts";
 import { empty, title } from "./components.ts";
 import { $, closeSheet, h, icon } from "./dom.ts";
+import { forgetDevice, syncPush } from "./push.ts";
 import { home } from "./screens/home.ts";
 import { information } from "./screens/information.ts";
 import { settlementsScreen, transactionsScreen } from "./screens/lists.ts";
@@ -92,6 +93,7 @@ function signedIn(user: User) {
   // cannot wait longer than 2^31 - 1 milliseconds.
   expiry = setTimeout(checkSession, Math.min(Math.max(0, Date.parse(user.expires_at) - Date.now()) + 1000, 2 ** 31 - 1));
   void loadAll();
+  syncPush().catch(() => {}); // the profile shows the status and any problem
 }
 
 /** Removes every trace of the household from memory and from the page. */
@@ -111,7 +113,13 @@ function signedOut() {
 }
 
 async function signOut() {
-  await api("POST", "/auth/logout");
+  try {
+    await api("POST", "/auth/logout");
+  } catch (error) {
+    if (error instanceof SessionEnded) forgetDevice().catch(() => {}); // it had already expired
+    throw error;
+  }
+  forgetDevice().catch(() => {});
   signedOut();
 }
 

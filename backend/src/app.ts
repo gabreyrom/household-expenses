@@ -4,6 +4,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { auth } from "./auth.ts";
 import { balances } from "./balances.ts";
 import { type AppEnv, failure, handleError, logFailure } from "./http.ts";
+import { push } from "./push.ts";
 import { settlements } from "./settlements.ts";
 import { transactions } from "./transactions.ts";
 import { users } from "./users.ts";
@@ -57,5 +58,6 @@ export function createApp(authenticate: MiddlewareHandler<AppEnv>) {
   app.route("/", users);
   app.route("/", settlements);
   app.route("/", balances);
+  app.route("/", push);
   return app;
 }

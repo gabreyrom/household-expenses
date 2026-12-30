@@ -1,6 +1,6 @@
 # Database
 
-Cloudflare D1 (SQLite). Current schema version in code: **v1.3**.
+Cloudflare D1 (SQLite). Current schema version in code: **v1.4**.
 
 | File | Purpose |
 |---|---|
@@ -9,16 +9,20 @@ Cloudflare D1 (SQLite). Current schema version in code: **v1.3**.
 | `migrations/0002_soft_delete.sql` | v1.1: adds `deleted_at` and `deleted_by`. |
 | `migrations/0003_shared_finances.sql` | v1.2: adds `transactions.paid_by` and the `settlements` table. |
 | `migrations/0004_authentication.sql` | v1.3: adds `credentials` and `sessions`. |
+| `migrations/0005_splits_and_push.sql` | v1.4: adds `transactions.user_1_percent` and `push_subscriptions`. |
 
 ## Tables
 
 - **`users`**: exactly user 1 (Gabriel) and user 2 (Conner). Financial endpoints refuse to run otherwise.
 - **`transactions`**: `user_id` registered the expense; `paid_by` paid for it. Negative amounts are refunds.
+  `user_1_percent` is user 1's part, whoever paid; user 2 has the rest. 50 is the default.
 - **`settlements`**: payments between the two people, made outside the application.
   `date_timestamp` is when the payment happened; `created_at` is when it was registered.
 - **`credentials`**: one login per person, plus the hash of their Shortcut token. Only change it with
   `npm run credentials`, described in [security.md](../docs/security.md).
 - **`sessions`**: logged-in devices, by hash of the session token. Rows may be deleted at any time.
+- **`push_subscriptions`**: devices that receive notifications. Rows may be deleted at any time; that
+  device then has to turn notifications on again.
 
 Money is integer cents. Times are UTC text such as `2026-12-23T22:30:00.000Z`, so text order is time order.
 
@@ -35,6 +39,13 @@ Money is integer cents. Times are UTC text such as `2026-12-23T22:30:00.000Z`, s
 
 Run from `backend/`. Always use these commands instead of `wrangler d1 migrations apply`,
 which skips the preflight. Migrate **before** deploying code that needs the new schema.
+
+### Notes for v1.4
+
+- `0005` only adds a column with a default and an empty table. No existing value changes, and every
+  balance stays the same. v1.3 code works on a v1.4 database, so there is no rush between migrating
+  and deploying. **v1.4 code on a v1.3 database fails**, so migrate first.
+- Do not go back to v1.3 code after someone has saved a split: it would calculate every balance as 50/50.
 
 ### Notes for v1.3
 
@@ -102,7 +113,7 @@ why they differ, and write a specific fix. After migrating, the same check verif
 
 ## Adding a migration
 
-1. Add the next numbered file, such as `0005_description.sql`. Never edit or rename an applied file.
+1. Add the next numbered file, such as `0006_description.sql`. Never edit or rename an applied file.
 2. Prefer additive changes that the deployed code can ignore. Remove old columns in a later release.
 3. Run `npm test`. Add a test that upgrades a populated database if existing rows are affected.
 4. Apply locally, then remotely, then deploy the code.

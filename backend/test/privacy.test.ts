@@ -19,6 +19,7 @@ const MATRIX: [endpoint: string, anonymous: number, shortcut: number, dashboard?
   ["POST /transactions", 401, 400], // 400: allowed in, but the body is empty
   ["GET /transactions", 401, 403],
   ["PATCH /transactions/:id", 401, 403],
+  ["PUT /transactions/:id/split", 401, 403],
   ["DELETE /transactions/:id", 401, 403],
   ["POST /transactions/:id/restore", 401, 403],
   ["GET /users", 401, 403],
@@ -27,6 +28,10 @@ const MATRIX: [endpoint: string, anonymous: number, shortcut: number, dashboard?
   ["GET /settlements", 401, 403],
   ["DELETE /settlements/:id", 401, 403],
   ["POST /settlements/:id/restore", 401, 403],
+  ["GET /push/key", 401, 403],
+  ["POST /push/subscriptions", 401, 403],
+  ["POST /push/subscriptions/sync", 401, 403],
+  ["DELETE /push/subscriptions", 401, 403],
 ];
 
 test("every registered endpoint is in the authorization matrix and obeys it", async () => {

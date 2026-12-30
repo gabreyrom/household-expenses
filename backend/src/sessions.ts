@@ -69,5 +69,9 @@ export async function verifySession(db: D1Database, token: string) {
   return { userId: session.user_id, expiresAt: expiry(session.created_at) };
 }
 
-export const revokeSession = async (db: D1Database, token: string) =>
-  db.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await hashToken(token)).run();
+/** Ends the session and, in the same transaction, this device's notifications. */
+export async function revokeSession(db: D1Database, token: string) {
+  const tokenHash = await hashToken(token);
+  await db.batch(["DELETE FROM sessions WHERE token_hash = ?", "DELETE FROM push_subscriptions WHERE session_hash = ?"]
+    .map((sql) => db.prepare(sql).bind(tokenHash)));
+}

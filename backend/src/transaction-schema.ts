@@ -56,6 +56,8 @@ export const transactionEditSchema = editableFields
   .refine((edit) => Object.keys(edit).length > 0, { path: ["$empty"] })
   .transform(({ amount, ...rest }) => ({ ...rest, amount_cents: amount }));
 
+export const splitSchema = z.strictObject({ user_1_percent: z.int().min(0).max(100).multipleOf(5) });
+
 export const transactionQuerySchema = z
   .strictObject({
     ...pageParameters,

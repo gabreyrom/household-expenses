@@ -54,6 +54,7 @@ test("a token cannot use any endpoint except its two POST endpoints and /health"
   const id = crypto.randomUUID();
   for (const [method, path] of [
     ["GET", "/transactions"], ["PATCH", `/transactions/${id}`], ["DELETE", `/transactions/${id}`],
+    ["PUT", `/transactions/${id}/split`], ["GET", "/push/key"], ["POST", "/push/subscriptions"],
     ["POST", `/transactions/${id}/restore`], ["GET", "/users"], ["GET", "/balances"],
     ["GET", "/settlements"], ["POST", "/settlements"], ["DELETE", `/settlements/${id}`],
     ["POST", `/settlements/${id}/restore`], ["POST", "/transactions/"], ["POST", "/unknown"],

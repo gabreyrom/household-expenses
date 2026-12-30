@@ -4,12 +4,13 @@ import app from "../src/index.ts";
 import { derivePasswordKey, PASSWORD_ITERATIONS } from "../src/password-key.ts";
 import { createPasswordVerifier, secretKey } from "../src/password-verifier.ts";
 import { newShortcutToken } from "../src/shortcut-tokens.ts";
-import { DB } from "./helpers.ts";
+import { DB, executionContext } from "./helpers.ts";
 
 export { app };
 
 export const SECRETS = { PASSWORD_HMAC_KEY: "5".repeat(64), LOGIN_SALT_KEY: "6".repeat(64) };
 const LOGIN_RATE_LIMITER = { limit: async () => ({ success: true }) };
+const PUSH_RATE_LIMITER = LOGIN_RATE_LIMITER;
 
 // Synthetic accounts. The salt and verifier are placeholders until a test sets a password.
 beforeEach(async () => {
@@ -26,11 +27,13 @@ export async function request(
   method: string, path: string,
   { headers = {}, body, env = {} }: { headers?: Record<string, string>; body?: unknown; env?: object } = {},
 ) {
+  const { context, finished } = executionContext();
   const response = await app.request(
     path,
     { method, headers, ...(body !== undefined && { body: typeof body === "string" ? body : JSON.stringify(body) }) },
-    { DB, ...SECRETS, LOGIN_RATE_LIMITER, ...env },
+    { DB, ...SECRETS, LOGIN_RATE_LIMITER, PUSH_RATE_LIMITER, ...env }, context,
   );
+  await finished();
   return { status: response.status, json: (await response.json()) as any, headers: response.headers };
 }
 

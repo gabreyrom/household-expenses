@@ -12,6 +12,7 @@ import {
   requireDashboard,
   validationFailure,
 } from "./http.ts";
+import { describeSettlement, notifyOther } from "./notifications.ts";
 import { settlementQuerySchema, settlementSchema } from "./settlement-schema.ts";
 import {
   deleteSettlement,
@@ -32,6 +33,7 @@ settlements.post("/settlements", requireDashboard, async (c) => {
   const result = await saveSettlement(c.env.DB, c.get("userId"), parsed.data);
   switch (result.status) {
     case "created":
+      notifyOther(c, describeSettlement(result.settlement));
       return c.json({ success: true, data: result.settlement, message: "Settlement registered successfully" }, 201);
     case "duplicate":
       return c.json({ success: true, data: result.settlement, message: "Settlement already registered" }, 200);

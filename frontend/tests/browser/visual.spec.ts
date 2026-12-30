@@ -30,9 +30,10 @@ async function openPrototype(page: Page, server: Server) {
   return prototype;
 }
 
-/** Removes only the approved differences: refresh control, profile initial and footer text. */
+/** Removes only the approved differences: refresh control, profile initial, footer text and the split. */
 const ignoreApproved = (page: Page) => page.evaluate(() => {
   document.querySelector<HTMLElement>(".refresh")?.style.setProperty("display", "none");
+  document.querySelector("dialog .split")?.remove();
   document.querySelector(".avatar")!.textContent = "";
   document.querySelector("footer")!.textContent = "";
   (document.activeElement as HTMLElement | null)?.blur();

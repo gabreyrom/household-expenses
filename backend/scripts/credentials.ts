@@ -60,7 +60,9 @@ export const setTokenSql = async (userId: number, token: string | null) =>
   `UPDATE credentials SET shortcut_token_hash = ${token ? `'${await hashToken(token)}'` : "NULL"}
     WHERE user_id = ${userId} RETURNING user_id;`;
 
-export const revokeSessionsSql = (userId: number) => `DELETE FROM sessions WHERE user_id = ${userId};`;
+/** Also stops notifications on every device, which may be lost. */
+export const revokeSessionsSql = (userId: number) => `DELETE FROM sessions WHERE user_id = ${userId};
+    DELETE FROM push_subscriptions WHERE user_id = ${userId};`;
 
 /** Asks a question in the terminal. Hidden answers are never displayed. */
 async function ask(question: string, hidden = false): Promise<string> {
@@ -116,7 +118,7 @@ async function main() {
       return JSON.parse(output).at(0).results;
     } catch {
       // The original error repeats the whole command, so it is not shown.
-      throw new Error(`The ${target[0]} database rejected the operation. Is it on schema v1.3? Is the username taken?`);
+      throw new Error(`The ${target[0]} database rejected the operation. Is it on schema v1.4? Is the username taken?`);
     }
   };
 
